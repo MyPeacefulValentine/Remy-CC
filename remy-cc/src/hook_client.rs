@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -636,11 +636,65 @@ enum DetailLevel {
     Minimal,
 }
 
+const CONTEXT_MAX_CHARS: usize = 4_000;
+const CONTEXT_OPEN: &str = "<logic_context>\n";
+const CONTEXT_CLOSE: &str = "\n</logic_context>";
+const CONTEXT_SCOPE: &str =
+    "Scope: file-level indexed relationships; index evidence is not source/runtime verification.";
+
+struct Enrichment {
+    header: String,
+    directions: Vec<EnrichmentDirection>,
+}
+
+struct EnrichmentDirection {
+    label: &'static str,
+    scope: &'static str,
+    entries: Vec<EnrichmentEntry>,
+    cap_truncated: bool,
+    // 导入列表按既有回退契约完整读取，仅限制展示。
+    omitted_imports: Option<usize>,
+}
+
+struct EnrichmentEntry {
+    text: String,
+    evidence: Vec<&'static str>,
+    via: Vec<String>,
+    via_truncated: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Outgoing,
+    Incoming,
+}
+
+impl Direction {
+    fn predicate(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Outgoing => ("callee_qualified", "source_file = ?1"),
+            Self::Incoming => ("source_file || '::' || caller", "callee_qualified LIKE ?1"),
+        }
+    }
+}
+
 fn build_enrichment(
     connection: &Connection,
     target: &str,
     config: &HookConfig,
-) -> Result<Option<String>, ClientError> {
+) -> Result<Option<Enrichment>, ClientError> {
+    // 正文快照不跨作业协调；渲染和工具执行前释放，错误路径由事务析构释放。
+    let snapshot = Transaction::new_unchecked(connection, TransactionBehavior::Deferred)?;
+    let enrichment = collect_enrichment(&snapshot, target, config)?;
+    snapshot.rollback()?;
+    Ok(enrichment)
+}
+
+fn collect_enrichment(
+    connection: &Connection,
+    target: &str,
+    config: &HookConfig,
+) -> Result<Option<Enrichment>, ClientError> {
     let file_row: Option<(Option<String>, Option<String>)> = connection
         .query_row(
             "SELECT layer, imports FROM files WHERE path = ?1",
@@ -660,40 +714,71 @@ fn build_enrichment(
     } else {
         (config.cap, DetailLevel::Full)
     };
-    let mut parts = vec![match layer {
-        Some(layer) if !layer.is_empty() => format!("[Logic Context] {target} ({layer})"),
-        _ => format!("[Logic Context] {target}"),
-    }];
+    let header = match layer {
+        Some(layer) if !layer.is_empty() => {
+            format!(
+                "[Logic Context] {} ({})",
+                display_text(target),
+                display_text(&layer)
+            )
+        }
+        _ => format!("[Logic Context] {}", display_text(target)),
+    };
 
     let mut statement = connection.prepare(
-        "SELECT DISTINCT callee_qualified FROM edges \
-         WHERE source_file = ?1 AND callee_qualified IS NOT NULL LIMIT ?2",
+        "SELECT DISTINCT callee_qualified COLLATE BINARY FROM edges \
+         WHERE source_file = ?1 AND callee_qualified IS NOT NULL \
+         ORDER BY callee_qualified COLLATE BINARY LIMIT ?2",
     )?;
-    let callees = statement
-        .query_map((target, cap as i64), |row| row.get::<_, String>(0))?
+    let mut callees = statement
+        .query_map((target, (cap + 1) as i64), |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    if !callees.is_empty() {
-        parts.push(format!(
-            "  Calls into: {}",
-            format_groups(connection, &callees, detail, config.sig_max)?.join(", ")
-        ));
-    }
+    let outgoing_truncated = callees.len() > cap;
+    callees.truncate(cap);
 
     let pattern = format!("{target}::%");
     let mut statement = connection.prepare(
-        "SELECT DISTINCT source_file || '::' || caller FROM edges \
-         WHERE callee_qualified LIKE ?1 LIMIT ?2",
+        "SELECT DISTINCT (source_file || '::' || caller) COLLATE BINARY FROM edges \
+         WHERE callee_qualified LIKE ?1 \
+         ORDER BY (source_file || '::' || caller) COLLATE BINARY LIMIT ?2",
     )?;
-    let callers = statement
-        .query_map((&pattern, cap as i64), |row| row.get::<_, String>(0))?
+    let mut callers = statement
+        .query_map((&pattern, (cap + 1) as i64), |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    if !callers.is_empty() {
-        parts.push(format!(
-            "  Called by: {}",
-            format_groups(connection, &callers, detail, config.sig_max)?.join(", ")
-        ));
-    }
+    let incoming_truncated = callers.len() > cap;
+    callers.truncate(cap);
 
+    let mut directions = vec![
+        EnrichmentDirection {
+            label: "Calls into:",
+            scope: "file-level outgoing",
+            entries: collect_entries(
+                connection,
+                target,
+                &callees,
+                Direction::Outgoing,
+                detail,
+                config.sig_max,
+            )?,
+            cap_truncated: outgoing_truncated,
+            omitted_imports: None,
+        },
+        EnrichmentDirection {
+            label: "Called by:",
+            scope: "file-level incoming",
+            entries: collect_entries(
+                connection,
+                &pattern,
+                &callers,
+                Direction::Incoming,
+                detail,
+                config.sig_max,
+            )?,
+            cap_truncated: incoming_truncated,
+            omitted_imports: None,
+        },
+    ];
+    // 只有原始关系查询为空才回退imports，不能依据预算渲染结果判断。
     if callees.is_empty() && callers.is_empty() {
         let imports = imports_json
             .as_deref()
@@ -702,9 +787,137 @@ fn build_enrichment(
         if imports.is_empty() {
             return Ok(None);
         }
-        parts.push(format!("  Imports: {}", imports.join(", ")));
+        let omitted = imports.len().saturating_sub(cap);
+        directions.push(EnrichmentDirection {
+            label: "Imports:",
+            scope: "file-level import fallback",
+            entries: imports
+                .into_iter()
+                .take(cap)
+                .map(|value| EnrichmentEntry {
+                    text: display_text(&value),
+                    evidence: Vec::new(),
+                    via: Vec::new(),
+                    via_truncated: false,
+                })
+                .collect(),
+            cap_truncated: omitted != 0,
+            omitted_imports: Some(omitted),
+        });
     }
-    Ok(Some(parts.join("\n")))
+    Ok(Some(Enrichment { header, directions }))
+}
+
+fn collect_entries(
+    connection: &Connection,
+    target: &str,
+    qualified_names: &[String],
+    direction: Direction,
+    detail: DetailLevel,
+    sig_max: usize,
+) -> Result<Vec<EnrichmentEntry>, ClientError> {
+    if qualified_names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (neighbor, scope) = direction.predicate();
+    let placeholders = (2..qualified_names.len() + 2)
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let selection = format!("({scope}) AND ({neighbor}) IN ({placeholders})");
+    let parameters: Vec<_> = std::iter::once(target.to_owned())
+        .chain(qualified_names.iter().cloned())
+        .collect();
+    // 每个候选最多六类证据；批量选择避免对高扇出文件逐邻居重复扫描。
+    let mut statement = connection.prepare(&format!(
+        "SELECT DISTINCT ({neighbor}) COLLATE BINARY, \
+         CASE WHEN provenance IN ('definite','probable','speculative','inferred') THEN provenance \
+              WHEN provenance IS NULL OR provenance = '' THEN 'missing' ELSE 'unknown' END \
+         FROM edges WHERE {selection}"
+    ))?;
+    let mut categories: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for row in statement.query_map(rusqlite::params_from_iter(parameters.iter()), |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (qualified, category) = row?;
+        categories.entry(qualified).or_default().insert(category);
+    }
+    // SQLite文本长度在NUL处结束，先限制UTF-8字节，再核对完整标量字符数。
+    let max_via_bytes = CONTEXT_MAX_CHARS * 4;
+    let mut statement = connection.prepare(&format!(
+        "WITH candidates AS (\
+             SELECT DISTINCT ({neighbor}) COLLATE BINARY AS neighbor, via COLLATE BINARY AS via \
+             FROM edges WHERE {selection} AND via IS NOT NULL AND via <> ''\
+         ), ranked AS (\
+             SELECT neighbor, via, ROW_NUMBER() OVER \
+             (PARTITION BY neighbor ORDER BY via COLLATE BINARY) AS example_rank FROM candidates\
+         ) SELECT neighbor, CASE WHEN length(via) <= {CONTEXT_MAX_CHARS} \
+           AND length(CAST(via AS BLOB)) <= {max_via_bytes} THEN via ELSE NULL END \
+           FROM ranked WHERE example_rank <= 3 ORDER BY neighbor COLLATE BINARY, example_rank"
+    ))?;
+    let mut examples: BTreeMap<String, Vec<Option<String>>> = BTreeMap::new();
+    for row in statement.query_map(rusqlite::params_from_iter(parameters.iter()), |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+    })? {
+        let (qualified, via) = row?;
+        examples.entry(qualified).or_default().push(via);
+    }
+    let mut entries = Vec::with_capacity(qualified_names.len());
+    for qualified in qualified_names {
+        let labels = categories.remove(qualified).unwrap_or_default();
+        let evidence = [
+            "definite",
+            "probable",
+            "speculative",
+            "inferred",
+            "missing",
+            "unknown",
+        ]
+        .into_iter()
+        .filter(|label| labels.contains(*label))
+        .collect();
+        let candidate_vias = examples.remove(qualified).unwrap_or_default();
+        let mut via_truncated = candidate_vias.len() > 2;
+        let mut via = Vec::new();
+        for example in candidate_vias.into_iter().take(2) {
+            match example {
+                Some(example) if example.chars().count() <= CONTEXT_MAX_CHARS => {
+                    via.push(display_text(&example));
+                }
+                _ => via_truncated = true,
+            }
+        }
+        let text = format_groups(connection, std::slice::from_ref(qualified), detail, sig_max)?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        entries.push(EnrichmentEntry {
+            text: display_text(&text),
+            evidence,
+            via,
+            via_truncated,
+        });
+    }
+    Ok(entries)
+}
+
+fn display_text(value: &str) -> String {
+    let mut output = String::new();
+    for character in value.chars() {
+        match character {
+            '&' => output.push_str("&amp;"),
+            '<' => output.push_str("&lt;"),
+            '>' => output.push_str("&gt;"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            character if character.is_control() => {
+                output.push_str(&format!("\\u{{{:x}}}", character as u32));
+            }
+            character => output.push(character),
+        }
+    }
+    output
 }
 
 fn format_groups(
@@ -794,32 +1007,232 @@ fn format_signature(value: &str, maximum: usize) -> String {
     format!("{prefix}... ({count} args)")
 }
 
-fn build_hook_output(
-    enrichment: Option<String>,
-    mut freshness: BTreeMap<&'static str, Vec<String>>,
-) -> Result<Option<Value>, ClientError> {
-    let mut lines = Vec::new();
-    for status in ["pending", "running", "retrying"] {
-        if let Some(files) = freshness.get_mut(status) {
-            files.sort();
-            files.dedup();
-            lines.push(format!(
-                "[Index freshness] status={status} files={}",
-                files.join(",")
-            ));
+impl EnrichmentEntry {
+    fn render(&self, budget: usize) -> Option<String> {
+        let base = if self.evidence.is_empty() {
+            self.text.clone()
+        } else {
+            format!("{} [index evidence={}]", self.text, self.evidence.join(","))
+        };
+        if self.via.is_empty() && !self.via_truncated {
+            return (base.chars().count() <= budget).then_some(base);
+        }
+        let incomplete = " [via not fully listed]";
+        let full = format!("{base} [via={}]", self.via.join("; "));
+        if !self.via_truncated && full.chars().count() <= budget {
+            return Some(full);
+        }
+        if base.chars().count() + incomplete.chars().count() > budget {
+            return None;
+        }
+        let mut examples = Vec::new();
+        for example in &self.via {
+            let mut candidate = examples.clone();
+            candidate.push(example.as_str());
+            let trial = format!("{base} [via={}]{}", candidate.join("; "), incomplete);
+            if trial.chars().count() <= budget {
+                examples = candidate;
+            }
+        }
+        if examples.is_empty() {
+            Some(format!("{base}{incomplete}"))
+        } else {
+            Some(format!(
+                "{base} [via={}]{}",
+                examples.join("; "),
+                incomplete
+            ))
         }
     }
-    if let Some(enrichment) = enrichment {
-        lines.push(enrichment);
+}
+
+impl EnrichmentDirection {
+    fn note(&self, character_truncated: bool) -> String {
+        let mut note = format!("  {} {}", self.label, self.scope);
+        if self.entries.is_empty() {
+            note.push_str("; no indexed neighbors");
+        }
+        if self.cap_truncated {
+            if let Some(omitted) = self.omitted_imports {
+                note.push_str(&format!("; omitted imports={omitted} (entry cap)"));
+            } else {
+                note.push_str("; entry cap reached (more neighbors not listed)");
+            }
+        }
+        if character_truncated {
+            note.push_str("; entries not fully listed (character budget)");
+        }
+        note
     }
-    if lines.is_empty() {
+
+    fn render_entries(&self, budget: usize) -> Vec<String> {
+        let mut remaining = budget;
+        let mut entries = Vec::new();
+        for entry in &self.entries {
+            // 只展示完整条目；较早的超长标识不妨碍继续考虑cap内的后续候选。
+            if let Some(text) = entry.render(remaining.saturating_sub(5)) {
+                let line = format!("    {text}");
+                let cost = line.chars().count() + 1;
+                if cost <= remaining {
+                    remaining -= cost;
+                    entries.push(line);
+                }
+            }
+        }
+        entries
+    }
+}
+
+fn freshness_line(status: &str, files: &[String], budget: usize) -> String {
+    let prefix = format!(
+        "[Index freshness] status={status} related_files={} files=",
+        files.len()
+    );
+    let incomplete = " (paths not fully listed)";
+    let mut displayed = Vec::new();
+    for file in files.iter().take(3) {
+        let mut candidate = displayed.clone();
+        candidate.push(display_text(file));
+        let suffix = if candidate.len() == files.len() {
+            ""
+        } else {
+            incomplete
+        };
+        let trial = format!("{prefix}{}{suffix}", candidate.join(","));
+        if trial.chars().count() <= budget {
+            displayed = candidate;
+        }
+    }
+    let suffix = if displayed.len() == files.len() {
+        ""
+    } else {
+        incomplete
+    };
+    format!("{prefix}{}{suffix}", displayed.join(","))
+}
+
+fn lines_cost(lines: &[String]) -> usize {
+    lines.iter().map(|line| line.chars().count() + 1).sum()
+}
+
+fn build_hook_output(
+    enrichment: Option<Enrichment>,
+    mut freshness: BTreeMap<&'static str, Vec<String>>,
+) -> Result<Option<Value>, ClientError> {
+    let statuses: Vec<_> = ["pending", "running", "retrying"]
+        .into_iter()
+        .filter_map(|status| {
+            freshness.remove(status).map(|mut files| {
+                files.sort();
+                files.dedup();
+                (status, files)
+            })
+        })
+        .collect();
+    if enrichment.is_none() && statuses.is_empty() {
         return Ok(None);
     }
+    // 每行计入尾随换行；join末尾没有换行，因此容量补1。展示转义后的字符计入预算。
+    let capacity =
+        CONTEXT_MAX_CHARS - CONTEXT_OPEN.chars().count() - CONTEXT_CLOSE.chars().count() + 1;
+    let mut lines = Vec::new();
+    if !statuses.is_empty() {
+        let related: BTreeSet<_> = statuses
+            .iter()
+            .flat_map(|(_, files)| files.iter())
+            .collect();
+        lines.push(format!(
+            "[Index freshness] scope=current request related_files={}",
+            related.len()
+        ));
+    }
+    let mut status_lines: Vec<_> = statuses
+        .iter()
+        .map(|(status, files)| freshness_line(status, files, 0))
+        .collect();
+    let mut body_lines = Vec::new();
+    let mut notes = Vec::new();
+    if let Some(body) = &enrichment {
+        notes = body
+            .directions
+            .iter()
+            .map(|direction| direction.note(!direction.entries.is_empty()))
+            .collect();
+        let fixed = lines_cost(&lines)
+            + lines_cost(&status_lines)
+            + lines_cost(&notes)
+            + CONTEXT_SCOPE.chars().count()
+            + 1;
+        let header = if body.header.chars().count() + 1 <= capacity.saturating_sub(fixed) {
+            body.header.clone()
+        } else {
+            "[Logic Context] current tool-request file (title not fully listed)".to_owned()
+        };
+        body_lines.push(header);
+        body_lines.push(CONTEXT_SCOPE.to_owned());
+    }
+    let reserved = lines_cost(&lines)
+        + lines_cost(&status_lines)
+        + lines_cost(&body_lines)
+        + lines_cost(&notes);
+    let mut remaining = capacity.saturating_sub(reserved);
+    // 先预留状态、数量和方向说明；每个状态最多展示三个完整路径。
+    if !statuses.is_empty() {
+        let extra = remaining / 4 / statuses.len();
+        for (index, (status, files)) in statuses.iter().enumerate() {
+            let previous = status_lines[index].chars().count();
+            status_lines[index] = freshness_line(status, files, previous + extra);
+        }
+        remaining = capacity.saturating_sub(
+            lines_cost(&lines)
+                + lines_cost(&status_lines)
+                + lines_cost(&body_lines)
+                + lines_cost(&notes),
+        );
+    }
+    lines.extend(status_lines);
+    lines.extend(body_lines);
+    if let Some(body) = enrichment {
+        let active = body
+            .directions
+            .iter()
+            .filter(|direction| !direction.entries.is_empty())
+            .count();
+        let share = if active == 0 { 0 } else { remaining / active };
+        let mut rendered: Vec<_> = body
+            .directions
+            .iter()
+            .map(|direction| {
+                direction.render_entries(if direction.entries.is_empty() {
+                    0
+                } else {
+                    share
+                })
+            })
+            .collect();
+        let mut spare =
+            remaining.saturating_sub(rendered.iter().map(|entries| lines_cost(entries)).sum());
+        // 只借用其他方向未使用的预算，保留其首轮份额；仍按BINARY候选顺序渲染。
+        for (index, direction) in body.directions.iter().enumerate() {
+            if direction.entries.is_empty() || spare == 0 {
+                continue;
+            }
+            let previous = lines_cost(&rendered[index]);
+            rendered[index] = direction.render_entries(previous + spare);
+            spare = spare + previous - lines_cost(&rendered[index]);
+        }
+        for (direction, entries) in body.directions.iter().zip(rendered) {
+            lines.push(direction.note(entries.len() < direction.entries.len()));
+            lines.extend(entries);
+        }
+    }
+    let context = format!("{CONTEXT_OPEN}{}{CONTEXT_CLOSE}", lines.join("\n"));
+    debug_assert!(context.chars().count() <= CONTEXT_MAX_CHARS);
     Ok(Some(json!({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "allow",
-            "additionalContext": format!("<logic_context>\n{}\n</logic_context>", lines.join("\n")),
+            "additionalContext": context,
         }
     })))
 }
@@ -892,8 +1305,205 @@ mod tests {
         let output = build_hook_output(None, freshness).unwrap().unwrap();
         assert_eq!(
             output["hookSpecificOutput"]["additionalContext"],
-            "<logic_context>\n[Index freshness] status=pending files=a.py,b.py\n</logic_context>"
+            "<logic_context>\n[Index freshness] scope=current request related_files=2\n[Index freshness] status=pending related_files=2 files=a.py,b.py\n</logic_context>"
         );
+    }
+
+    fn fixture_config(db_path: PathBuf) -> HookConfig {
+        HookConfig {
+            db_path,
+            tier_full_max: 200,
+            tier_mid_max: 1000,
+            cap: 15,
+            cap_large: 10,
+            sig_max: 80,
+        }
+    }
+
+    fn seed_body(connection: &Connection) {
+        connection.execute_batch(scanner_core::SCHEMA_SQL).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO files(path,struct_hash,layer,imports) VALUES \
+             ('main.py','h','Original','[]'),('utils.py','h','Original','[]'); \
+             INSERT INTO symbols(file_path,name,type,args,lineno,end_lineno) VALUES \
+             ('utils.py','helper','function','(original)',11,12); \
+             INSERT INTO edges(source_file,caller,callee,callee_file,callee_qualified,provenance) \
+             VALUES ('main.py','run','helper','utils.py','utils.py::helper','definite');",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn complete_context_counts_unicode_at_budget_boundary() {
+        let overhead = CONTEXT_OPEN.chars().count()
+            + CONTEXT_CLOSE.chars().count()
+            + CONTEXT_SCOPE.chars().count()
+            + 1;
+        for size in [3_999, 4_000, 4_001] {
+            let body = Enrichment {
+                header: "界".repeat(size - overhead),
+                directions: Vec::new(),
+            };
+            let output = build_hook_output(Some(body), BTreeMap::new())
+                .unwrap()
+                .unwrap();
+            let context = output["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap();
+            if size <= CONTEXT_MAX_CHARS {
+                assert_eq!(context.chars().count(), size);
+                assert!(context.len() > context.chars().count());
+            } else {
+                assert!(!context.contains('界'));
+                assert!(context.contains("title not fully listed"));
+            }
+            assert!(context.chars().count() <= CONTEXT_MAX_CHARS);
+        }
+        assert!(build_hook_output(None, BTreeMap::new()).unwrap().is_none());
+    }
+
+    #[test]
+    fn evidence_and_full_entries_remain_bounded() {
+        for size in [3_999, 4_000, 4_001] {
+            let entry = EnrichmentEntry {
+                text: "中".repeat(size),
+                evidence: Vec::new(),
+                via: Vec::new(),
+                via_truncated: false,
+            };
+            assert_eq!(entry.render(CONTEXT_MAX_CHARS).is_some(), size <= 4_000);
+        }
+        let body = Enrichment {
+            header: "[Logic Context] main.py".to_owned(),
+            directions: vec![EnrichmentDirection {
+                label: "Calls into:",
+                scope: "file-level outgoing",
+                entries: vec![EnrichmentEntry {
+                    text: "utils.py::helper".to_owned(),
+                    evidence: vec!["definite", "inferred", "missing", "unknown"],
+                    via: vec!["界".repeat(4_000)],
+                    via_truncated: true,
+                }],
+                cap_truncated: false,
+                omitted_imports: None,
+            }],
+        };
+        let mut freshness = BTreeMap::new();
+        for status in ["pending", "running", "retrying"] {
+            freshness.insert(
+                status,
+                vec!["界".repeat(8_000), "a.py".to_owned(), "a.py".to_owned()],
+            );
+        }
+        let output = build_hook_output(Some(body), freshness).unwrap().unwrap();
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        for status in ["pending", "running", "retrying"] {
+            assert!(context.contains(&format!("status={status} related_files=2")));
+        }
+        assert!(context.contains("definite,inferred,missing,unknown"));
+        assert!(context.contains("via not fully listed"));
+        assert!(!context.contains('界'));
+        assert!(context.chars().count() <= 4_000);
+    }
+
+    #[test]
+    fn via_with_embedded_nul_is_bounded_before_display() {
+        let connection = Connection::open_in_memory().unwrap();
+        seed_body(&connection);
+        let config = fixture_config(PathBuf::new());
+        for size in [4_500, 10_000] {
+            let via = format!("\0{}", "界".repeat(size));
+            connection
+                .execute("UPDATE edges SET via=?1", [via.as_str()])
+                .unwrap();
+            let body = build_enrichment(&connection, "main.py", &config)
+                .unwrap()
+                .unwrap();
+            let entry = &body.directions[0].entries[0];
+            assert!(entry.via.is_empty());
+            assert!(entry.via_truncated);
+        }
+    }
+
+    #[test]
+    fn body_snapshot_survives_concurrent_commit() {
+        use std::sync::{Arc, Barrier};
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("logic_index.db");
+        let writer = Connection::open(&db_path).unwrap();
+        writer.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+        seed_body(&writer);
+        drop(writer);
+        let reader =
+            Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let config = fixture_config(db_path.clone());
+        let snapshot = Transaction::new_unchecked(&reader, TransactionBehavior::Deferred).unwrap();
+        let layer: String = snapshot
+            .query_row("SELECT layer FROM files WHERE path='main.py'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(layer, "Original");
+        let gate = Arc::new(Barrier::new(2));
+        let writer_gate = gate.clone();
+        let thread = std::thread::spawn(move || {
+            let connection = Connection::open(db_path).unwrap();
+            writer_gate.wait();
+            connection
+                .execute_batch(
+                    "BEGIN; UPDATE files SET layer='Updated'; \
+                 UPDATE symbols SET args='(updated)'; \
+                 UPDATE edges SET provenance='inferred', via='observer'; COMMIT;",
+                )
+                .unwrap();
+        });
+        gate.wait();
+        thread.join().unwrap();
+        let old = collect_enrichment(&snapshot, "main.py", &config).unwrap();
+        let output = build_hook_output(old, BTreeMap::new()).unwrap().unwrap();
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(context.contains("Original") && context.contains("(original)"));
+        assert!(context.contains("evidence=definite"));
+        assert!(!context.contains("Updated") && !context.contains("inferred"));
+        snapshot.rollback().unwrap();
+        let new = build_enrichment(&reader, "main.py", &config).unwrap();
+        let output = build_hook_output(new, BTreeMap::new()).unwrap().unwrap();
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(context.contains("Updated") && context.contains("(updated)"));
+        assert!(context.contains("evidence=inferred"));
+        assert!(reader.is_autocommit());
+    }
+
+    #[test]
+    fn body_snapshot_releases_on_success_and_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("logic_index.db");
+        let writer = Connection::open(&db_path).unwrap();
+        seed_body(&writer);
+        let reader =
+            Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let config = fixture_config(db_path);
+        assert!(build_enrichment(&reader, "main.py", &config)
+            .unwrap()
+            .is_some());
+        assert!(reader.is_autocommit());
+        assert!(build_enrichment(&reader, "absent.py", &config)
+            .unwrap()
+            .is_none());
+        assert!(reader.is_autocommit());
+        writer
+            .execute_batch("ALTER TABLE edges RENAME COLUMN provenance TO absent_provenance;")
+            .unwrap();
+        assert!(build_enrichment(&reader, "main.py", &config).is_err());
+        assert!(reader.is_autocommit());
+        writer.execute_batch("BEGIN EXCLUSIVE; ROLLBACK;").unwrap();
     }
 
     #[test]

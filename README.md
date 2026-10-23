@@ -81,13 +81,19 @@ separate verification.
 | :--- | :--- | :--- |
 | Protocol Enforcer | Every user message; session restart after compaction | Re-injects concise rules to counteract instruction decay in long conversations and after context compaction |
 | Pre-Tool Guard | Before selected tool calls | Preserves input; checks packet references, outside-project write targets and general-purpose agent requests; reports cwd drift without automatically changing directories; auxiliary context does not approve calls |
-| Logic Enrichment | Before Read/Grep/Glob | Consumes dirty file entries for incremental re-parsing; appends caller/callee relationships and architecture layer for the target file (requires logic index) |
-| Dirty File Tracker | After Edit/Write | Records modified file paths for incremental logic index updates on the next Read |
+| Logic Enrichment | Before Read/Grep/Glob | Reads the logic index directly for file-level caller/callee context; coordinates related scan jobs over IPC without waiting for them, and reports observed job freshness when available |
+| Dirty File Tracker | After Edit/Write | Submits the modified path to the daemon for a background incremental scan over IPC; failure emits a diagnostic and skips the submission, without a local dirty-queue fallback |
 | Permission Gate | On Edit/Write/Read and Grep/Glob permission prompts | Auto-approves Edit/Write/Read and Grep/Glob (search) prompts targeting project-level `.claude/` system artifacts (temp dirs, history, generated trees and indexes), per-project auto-memory files under `~/.claude/projects/<slug>/memory/` (search may target the memory directory itself), and files inside the system temporary directory; read-only tools are additionally approved for suite-deployed files under `~/.claude/` skills/output-styles/hooks; project settings prefixes receive no automatic approval from this hook; native rules and other extensions still determine prompting; disable via `REMY_PERMISSION_GATE` |
 | Lifecycle Manager | Session start/end, pre-compaction | Regenerates the project tree snapshot and language directive; triggers full structural scan to refresh symbol line numbers and call graph; idempotently starts the resident daemon at session start (an already-running instance is left untouched; disable via `REMY_DAEMON_AUTOSTART`); records the session root anchor that keeps `.claude/` artifacts in place when the cwd drifts |
 | Subagent Language Injector | On subagent start | Injects the configured response language directive into every subagent's context |
 | Cwd Guard | On working-directory change | Notifies the user when the cwd drifts away from the anchored session root; artifact writes stay anchored regardless |
 | Document Injector | On demand | Injects project tree, logic index, and timeline references into `CLAUDE.md` |
+
+Enrichment remains file-scoped, not scoped to the current Read line range. Its complete `additionalContext`, including the wrapper, freshness observations, and omission notices, is limited to 4,000 Unicode scalar values. The existing project-size tiers, per-direction entry caps, and signature-prefix limit remain; import fallback uses the same display cap without limiting related-job coordination. Stable index ordering is not task-relevance ranking.
+
+Relationships retain their index provenance categories, including mixed, missing, and unknown evidence; synthesized `via` hints may be omitted with an explicit notice. These labels are navigation aids, not source or runtime verification. Truncated output does not claim a complete neighbor list; an oversized identifier is omitted rather than presented as a usable partial path.
+
+The relationship body is read from one SQLite snapshot after job coordination. IPC freshness describes the related files observed for this request, not all daemon jobs or an atomic snapshot shared with the body. If the initial daemon connection fails, the body is still attempted; errors after connection retain the diagnostic/no-output path. Existing `permissionDecision: allow` behavior is retained for nonempty hook output; an empty body and freshness produce no output. This tool permission does not establish approval for a code change.
 
 ### MCP Server [📖](remy-src/MCP_README.md)
 

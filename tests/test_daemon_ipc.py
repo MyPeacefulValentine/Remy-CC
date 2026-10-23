@@ -1,7 +1,12 @@
 """Integration tests for the remy-cc protocol v5 and Hook clients."""
 
+import contextlib
 import json
+import os
+import random
+import re
 import socket
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -27,6 +32,21 @@ pytestmark = pytest.mark.skipif(skip_reason() is not None, reason=skip_reason() 
 
 INDEX_DIR = Path(__file__).resolve().parent.parent / "skills" / "remy-index"
 STRUCT_SCAN = INDEX_DIR / "struct_scan.py"
+
+
+@pytest.fixture(autouse=True)
+def isolated_hook_environment(monkeypatch, tmp_path):
+    # daemon_env保留继承环境；这里只隔离本模块样本的配置与凭据，
+    # 不改变共享辅助函数的环境契约。
+    for key in tuple(os.environ):
+        if key.startswith(("REMY_", "SUMMARY_", "BOOTSTRAP_", "FORCE_RECOMPUTE_", "OPENAI_", "LLM_", "ANTHROPIC_")) or key.endswith(("_API_KEY", "_ACCESS_TOKEN")):
+            monkeypatch.delenv(key, raising=False)
+    home = tmp_path / "environment-home"
+    for key, value in daemon_env(home).items():
+        if key in {"HOME", "USERPROFILE", "REMY_CC_HOME", "CLAUDE_CONFIG_DIR"}:
+            monkeypatch.setenv(key, value)
+    monkeypatch.setenv("SUMMARY_BOOTSTRAP_MODE", "never")
+    monkeypatch.setenv("REMY_SYMBOL_SUMMARY_MODE", "never")
 
 
 @pytest.fixture
@@ -126,6 +146,182 @@ class FakeEndpoint:
         self.thread.join(timeout=5)
         self.listener.close()
         assert not self.thread.is_alive()
+
+
+class EnrichmentEndpoint(FakeEndpoint):
+    """支持同一连接内多请求的loopback协议v6端点。"""
+
+    def __init__(self, home, responder):
+        self.requests = []
+        self.errors = []
+        self.stopping = threading.Event()
+        super().__init__(home, responder)
+        self.listener.settimeout(0.05)
+
+    def _serve(self):
+        try:
+            while not self.stopping.is_set():
+                try:
+                    connection, _ = self.listener.accept()
+                except socket.timeout:
+                    continue
+                with connection:
+                    connection.settimeout(2)
+                    with connection.makefile("rb") as reader:
+                        while line := reader.readline():
+                            request = json.loads(line)
+                            assert request["token"] == self.token
+                            assert request["protocol_version"] == PROTOCOL_VERSION
+                            assert request["state_schema_version"] == STATE_SCHEMA_VERSION
+                            self.requests.append(request)
+                            assert len(self.requests) <= 100
+                            response = self.responder(request)
+                            if response is None:
+                                break
+                            connection.sendall((json.dumps(response) + "\n").encode("utf-8"))
+        except Exception as error:
+            self.errors.append(error)
+        finally:
+            self.listener.close()
+
+    def __exit__(self, *_args):
+        self.stopping.set()
+        self.thread.join(timeout=5)
+        self.listener.close()
+        assert not self.thread.is_alive()
+        assert not self.errors, self.errors
+
+
+def _job_response(project, file_path, status="running", job_id=1):
+    # 保留既有state::Job完整serde字段；模拟响应不修改数据库或替换协议。
+    return {
+        "id": job_id,
+        "project_id": 1,
+        "project_path": str(project),
+        "target_db_path": str(project / ".claude" / "logic_index.db"),
+        "job_type": "incremental_scan",
+        "file_path": file_path,
+        "priority": "background",
+        "provider": "rust",
+        "status": status,
+        "progress_current": None,
+        "progress_total": None,
+        "progress_message": None,
+        "result": None,
+        "error": None,
+        "created_at": 1,
+        "started_at": None,
+        "finished_at": None,
+        "superseded_by_job_id": None,
+    }
+
+
+def _job_list_response(request, jobs):
+    assert request["cmd"] == "list_jobs"
+    assert request["limit"] == 1
+    assert request["job_type"] == "incremental_scan"
+    assert request["status"] is None
+    return {
+        "type": "job_list",
+        "jobs": jobs,
+        "limit": 1,
+        "filters": {key: request[key] for key in ("project_path", "file_path", "status", "job_type")},
+    }
+
+
+@pytest.fixture
+def production_index(tmp_path):
+    project = tmp_path / "production-project"
+    project.mkdir()
+    (project / "main.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+    db_path = project / ".claude" / "logic_index.db"
+    db_path.parent.mkdir()
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        connection.executescript((INDEX_DIR / "schema.sql").read_text(encoding="utf-8"))
+        connection.execute("INSERT INTO meta(key,value) VALUES ('schema_version','12.0.0')")
+        _fixture_symbol(connection, "main.py::run")
+        connection.commit()
+    return project, tmp_path / "hook-home", db_path
+
+
+def _fixture_symbol(connection, qualified, *, args="(argument, other)", layer="Core"):
+    file_path, name = qualified.split("::", 1)
+    connection.execute(
+        "INSERT OR IGNORE INTO files(path,struct_hash,language,layer,imports) VALUES (?,?,?,?,?)",
+        (file_path, "fixture-hash", "python", layer, "[]"),
+    )
+    connection.execute(
+        "INSERT OR IGNORE INTO symbols(file_path,name,short_name,type,args,lineno,end_lineno,hash) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (file_path, name, name.rsplit(".", 1)[-1], "function", args, 11, 12, "fixture-hash"),
+    )
+
+
+def _fixture_edges(connection, rows):
+    """边行字段为调用者限定名、被调用者限定名、provenance和via。"""
+    for caller, callee, provenance, via in rows:
+        _fixture_symbol(connection, caller)
+        _fixture_symbol(connection, callee)
+        source_file, caller_name = caller.split("::", 1)
+        callee_file, callee_name = callee.split("::", 1)
+        connection.execute(
+            "INSERT INTO edges(source_file,caller,callee,callee_file,callee_qualified,provenance,via) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (source_file, caller_name, callee_name, callee_file, callee, provenance, via),
+        )
+
+
+def _fixture_imports(db_path, imports):
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        connection.execute("UPDATE files SET imports=? WHERE path='main.py'", (json.dumps(imports),))
+        connection.commit()
+
+
+def _index_rows(db_path):
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        tables = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall()
+        return {
+            name: sorted(
+                connection.execute('SELECT * FROM "' + name.replace('"', '""') + '"').fetchall(),
+                key=repr,
+            )
+            for (name,) in tables
+        }
+
+
+def _enrich(project, home, *, extra_env=None, payload=None):
+    result = run_daemon(
+        home, ["hook", "enrich"],
+        input_data=payload or _hook_payload("Read", project, project / "main.py"),
+        extra_env=extra_env,
+    )
+    assert result.returncode == 0, result.stderr
+    if not result.stdout:
+        return result, None
+    output = json.loads(result.stdout)["hookSpecificOutput"]
+    assert output["hookEventName"] == "PreToolUse"
+    assert output["permissionDecision"] == "allow"
+    context = output["additionalContext"]
+    assert len(context) <= 4000, (len(context), context)
+    assert context.startswith("<logic_context>\n")
+    assert context.endswith("\n</logic_context>")
+    return result, context
+
+
+def _direction(context, label):
+    lines = context.splitlines()
+    start = next((index for index, line in enumerate(lines) if label in line), None)
+    if start is None:
+        return ""
+    end = next((index for index in range(start + 1, len(lines))
+                if re.match(r"  (Calls into:|Called by:|Imports:)", lines[index])), len(lines))
+    return "\n".join(lines[start:end])
+
+
+def _assert_omission(text):
+    assert re.search(r"truncat|omitt|not fully|not listed|not shown|incomplete", text, re.IGNORECASE), text
 
 
 def _percentile(samples, quantile):
@@ -563,6 +759,494 @@ def test_enrichment_ignores_legacy_dirty_queue_file(daemon_home, tmp_path):
     assert result.returncode == 0
     assert result.stderr == ""
     assert dirty.exists()
+
+
+def test_enrichment_rust_scan_uses_production_index(tmp_path):
+    project = tmp_path / "rust-scan-project"
+    project.mkdir()
+    home = tmp_path / "scan-home"
+    (project / "main.py").write_text(
+        "from utils import helper\n\ndef run():\n    return helper(1)\n", encoding="utf-8"
+    )
+    (project / "utils.py").write_text("def helper(argument):\n    return argument\n", encoding="utf-8")
+    db_path = project / ".claude" / "logic_index.db"
+    scan = run_daemon(
+        home, ["scan", "--root", str(project), "--db", str(db_path), "--result-json"],
+        timeout=30,
+    )
+    assert scan.returncode == 0, scan.stderr
+    assert json.loads(scan.stdout)["outcome"] == "success"
+    before = _index_rows(db_path)
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute(
+            "SELECT provenance FROM edges WHERE callee_qualified='utils.py::helper'"
+        ).fetchone() == ("definite",)
+    result, context = _enrich(project, home)
+    assert result.stderr == ""
+    assert context is not None
+    assert "Calls into:" in context and "utils.py" in context and "helper" in context
+    assert "definite" in context
+    assert _index_rows(db_path) == before
+
+
+@pytest.mark.parametrize("layout", ["production", "covering", "no_edge_indexes"])
+def test_enrichment_neighbors_are_stable_under_permutation_and_indexes(production_index, layout):
+    project, home, db_path = production_index
+    rows = []
+    for index in range(5):
+        rows.extend([
+            ("main.py::run", f"out{index}.py::same", "definite", None),
+            (f"in{index}.py::same", "main.py::run", "probable", None),
+        ])
+    expected = None
+    for seed in (0, 17, 101):
+        shuffled = rows.copy()
+        random.Random(seed).shuffle(shuffled)
+        with contextlib.closing(sqlite3.connect(db_path)) as connection:
+            connection.execute("DELETE FROM edges")
+            if layout == "covering":
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS fixture_cover ON edges(source_file,callee_qualified DESC,provenance)"
+                )
+            elif layout == "no_edge_indexes":
+                for (name,) in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='edges'"
+                ).fetchall():
+                    connection.execute('DROP INDEX "' + name.replace('"', '""') + '"')
+            _fixture_edges(connection, shuffled)
+            # 重复边不多占cap槽位，也不成为额外佐证；保留推断边唯一索引规则。
+            _fixture_edges(connection, shuffled[:3] * 4)
+            connection.commit()
+        before = _index_rows(db_path)
+        result, context = _enrich(
+            project, home, extra_env={"REMY_ENRICHMENT_CAP": "3", "REMY_ENRICHMENT_CAP_LARGE": "1"}
+        )
+        assert result.stderr == ""
+        assert context is not None
+        outgoing = _direction(context, "Calls into:")
+        incoming = _direction(context, "Called by:")
+        for line, prefix in ((outgoing, "out"), (incoming, "in")):
+            positions = [line.index(f"{prefix}{index}.py") for index in range(3)]
+            assert positions == sorted(positions)
+            assert f"{prefix}3.py" not in context and f"{prefix}4.py" not in context
+            _assert_omission(line)
+        if expected is None:
+            expected = context
+        assert context == expected
+        assert _index_rows(db_path) == before
+
+
+def test_enrichment_duplicate_edges_do_not_change_evidence(production_index):
+    project, home, db_path = production_index
+    row = ("main.py::run", "utils.py::helper", "probable", "observer")
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [row])
+        connection.commit()
+    _, single = _enrich(project, home)
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [row] * 25)
+        connection.commit()
+    _, repeated = _enrich(project, home)
+    assert repeated == single
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_enrichment_preserves_mixed_missing_and_unknown_categories(production_index, reverse):
+    project, home, db_path = production_index
+    categories = ["definite", "probable", "speculative", "inferred", None, "", "unrecognized-category"]
+    caller, callee = ("main.py::run", "utils.py::helper")
+    if reverse:
+        caller, callee = callee, caller
+    rows = [(caller, callee, category, None) for category in categories]
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, rows)
+        connection.commit()
+    result, context = _enrich(project, home)
+    assert result.stderr == ""
+    assert context is not None
+    direction = _direction(context, "Called by:" if reverse else "Calls into:")
+    assert "utils.py" in direction and "helper" in direction
+    for category in categories[:4]:
+        assert category in direction
+    assert "missing" in direction.lower() and "unknown" in direction.lower()
+    assert "unrecognized-category" not in direction
+
+
+@pytest.mark.parametrize("category,expected", [(None, "missing"), ("", "missing"), ("new-producer-label", "unknown")])
+def test_enrichment_missing_or_unknown_evidence_is_not_promoted(production_index, category, expected):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", category, None)])
+        connection.commit()
+    _, context = _enrich(project, home)
+    assert context is not None and expected in context
+    assert not any(label in context for label in ("definite", "probable", "speculative", "inferred"))
+
+
+@pytest.mark.parametrize("long_via", [False, True])
+def test_enrichment_via_examples_are_bounded_without_losing_categories(production_index, long_via):
+    project, home, db_path = production_index
+    vias = ["via_alpha", "via_beta", "via_gamma"]
+    if long_via:
+        vias = ["long-via-" + "界" * 4500]
+    rows: list[tuple[str, str, str | None, str | None]] = [
+        ("main.py::run", "utils.py::helper", "inferred", via) for via in vias
+    ]
+    rows.append(("main.py::run", "utils.py::helper", "speculative", None))
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, rows)
+        connection.commit()
+    _, context = _enrich(project, home)
+    assert context is not None
+    assert "inferred" in context and "speculative" in context
+    if long_via:
+        assert "long-via-" not in context
+    else:
+        assert "via_alpha" in context and "via_beta" in context
+        assert "via_gamma" not in context
+    _assert_omission(context)
+
+
+@pytest.mark.parametrize("file_count,has_signature,has_line", [(2, True, True), (201, False, True), (1001, False, False)])
+def test_enrichment_production_tier_detail_boundaries(production_index, file_count, has_signature, has_line):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.executemany(
+            "INSERT INTO files(path,struct_hash,imports) VALUES (?,?,'[]')",
+            [(f"unused{index}.py", "fixture-hash") for index in range(file_count - 2)],
+        )
+        connection.commit()
+    _, context = _enrich(project, home)
+    assert context is not None
+    assert ("(argument, other)" in context) is has_signature
+    assert ("[L11-L12]" in context) is has_line
+    assert "definite" in context
+
+
+@pytest.mark.parametrize("environment,project_value,user_value,expected", [
+    ("1", "2", "3", 1), ("invalid", "2", "3", 2),
+    (None, "invalid", "3", 3), ("101", "0", "2", 2),
+    (None, None, None, 15),
+])
+def test_enrichment_cap_precedence_includes_user_and_default(production_index, environment, project_value, user_value, expected):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", f"lib{index:02}.py::helper", "definite", None) for index in range(18)])
+        connection.commit()
+    if user_value is not None:
+        _write_config(home / ".claude" / "remy-config.json", {"REMY_ENRICHMENT_CAP": user_value})
+    if project_value is not None:
+        _write_config(project / ".claude" / "remy-config.json", {"REMY_ENRICHMENT_CAP": project_value})
+    extra_env = {"REMY_ENRICHMENT_CAP_LARGE": "1"}
+    if environment is not None:
+        extra_env["REMY_ENRICHMENT_CAP"] = environment
+    _, context = _enrich(project, home, extra_env=extra_env)
+    assert context is not None
+    assert len(re.findall(r"lib\d{2}\.py", context)) == expected
+    _assert_omission(context)
+
+
+def test_enrichment_signature_user_layer_and_zero_are_preserved(production_index):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.commit()
+    _write_config(home / ".claude" / "remy-config.json", {"REMY_ENRICHMENT_SIG_MAX_CHARS": "4"})
+    _, context = _enrich(project, home)
+    assert context is not None and "(arg... (2 args)" in context
+    _, context = _enrich(project, home, extra_env={"REMY_ENRICHMENT_SIG_MAX_CHARS": "0"})
+    assert context is not None and "args)" not in context and "argument" not in context
+
+
+@pytest.mark.parametrize("count", [2, 50, 500])
+def test_enrichment_imports_fallback_obeys_cap_and_budget(production_index, count):
+    project, home, db_path = production_index
+    imports = [f"library{index:03}.py" for index in range(count)]
+    _fixture_imports(db_path, imports)
+    before = _index_rows(db_path)
+    result, context = _enrich(project, home)
+    assert result.stderr == ""
+    assert context is not None and "Imports:" in context
+    assert "library000.py" in context
+    assert len(re.findall(r"library\d{3}\.py", context)) == min(count, 15)
+    if count > 15:
+        _assert_omission(context)
+    assert _index_rows(db_path) == before
+
+
+@pytest.mark.parametrize("raw", ["not-json", '["valid.py", 3]', '[null]', '[]'])
+def test_enrichment_invalid_or_empty_imports_do_not_create_output(production_index, raw):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        connection.execute("UPDATE files SET imports=? WHERE path='main.py'", (raw,))
+        connection.commit()
+    result, context = _enrich(project, home)
+    assert result.stderr == ""
+    assert context is None and result.stdout == ""
+
+
+@pytest.mark.parametrize("failure", ["null_imports", "missing_column", "corrupt"])
+def test_enrichment_database_failures_remain_diagnostics(production_index, failure):
+    project, home, db_path = production_index
+    if failure == "corrupt":
+        db_path.write_bytes(b"this is not sqlite")
+    else:
+        with contextlib.closing(sqlite3.connect(db_path)) as connection:
+            if failure == "null_imports":
+                connection.execute("UPDATE files SET imports=NULL WHERE path='main.py'")
+            else:
+                connection.execute("ALTER TABLE edges RENAME COLUMN callee_qualified TO unavailable_column")
+            connection.commit()
+    result, context = _enrich(project, home)
+    assert context is None and result.stdout == ""
+    assert "remy-hook:" in result.stderr and "sqlite" in result.stderr
+    if failure != "corrupt":
+        with contextlib.closing(sqlite3.connect(db_path, timeout=0.2)) as connection:
+            connection.execute("BEGIN EXCLUSIVE")
+            connection.rollback()
+
+
+@pytest.mark.parametrize("symbol_length", [3999, 4000, 4001])
+def test_enrichment_long_identity_keeps_directions_and_never_falls_back_to_imports(production_index, symbol_length):
+    project, home, db_path = production_index
+    _fixture_imports(db_path, ["fallback_must_not_appear.py"])
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [
+            ("main.py::run", "a.py::" + "界" * symbol_length, "definite", None),
+            ("b.py::" + "界" * symbol_length, "main.py::run", "probable", None),
+        ])
+        connection.commit()
+    _, context = _enrich(project, home)
+    assert context is not None
+    assert "Calls into:" in context and "Called by:" in context
+    assert "fallback_must_not_appear" not in context and "Imports:" not in context
+    assert "界" not in context
+    _assert_omission(context)
+
+
+@pytest.mark.parametrize("character", ["中", "é", "\U0001f642"])
+def test_enrichment_unicode_budget_balances_directions_and_skips_long_candidates(production_index, character):
+    project, home, db_path = production_index
+    rows = [("main.py::run", "a.py::" + character * 4500, "definite", None)]
+    for index in range(20):
+        rows.extend([
+            ("main.py::run", f"out{index:02}.py::helper_{character * 8}", "definite", None),
+            (f"in{index:02}.py::helper_{character * 8}", "main.py::run", "probable", None),
+        ])
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, rows)
+        connection.execute("UPDATE symbols SET args=?", ("(" + character * 480 + ")",))
+        connection.commit()
+    _, context = _enrich(project, home, extra_env={"REMY_ENRICHMENT_SIG_MAX_CHARS": "500"})
+    assert context is not None
+    assert "out00.py" in context and "in00.py" in context
+    assert "a.py::" not in context
+    assert character * 8 in context
+    assert len(context.encode("utf-8")) > len(context)
+    _assert_omission(context)
+
+
+def test_enrichment_long_title_does_not_consume_relation_budget(production_index):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.execute("UPDATE files SET layer=? WHERE path='main.py'", ("long-layer-" + "层" * 4500,))
+        connection.commit()
+    _, context = _enrich(project, home)
+    assert context is not None and "utils.py" in context
+    assert "long-layer-" not in context
+
+
+@pytest.mark.parametrize("has_body,has_freshness", [(False, False), (False, True), (True, False), (True, True)])
+def test_enrichment_body_and_freshness_output_matrix(production_index, has_body, has_freshness):
+    project, home, db_path = production_index
+    if has_body:
+        with contextlib.closing(sqlite3.connect(db_path)) as connection:
+            _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+            connection.commit()
+    before = _index_rows(db_path)
+
+    def respond(request):
+        jobs = [_job_response(project, "main.py")] if has_freshness else []
+        return _job_list_response(request, jobs)
+
+    with EnrichmentEndpoint(home, respond):
+        result, context = _enrich(project, home)
+    assert result.stderr == ""
+    assert (context is not None) is (has_body or has_freshness)
+    if context is not None:
+        assert ("[Logic Context]" in context) is has_body
+        assert ("status=running" in context) is has_freshness
+    assert _index_rows(db_path) == before
+
+
+def test_enrichment_refused_initial_connection_still_serves_body(production_index):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.commit()
+    with socket.socket() as endpoint:
+        endpoint.bind(("127.0.0.1", 0))
+        run_dir = home / "run"
+        run_dir.mkdir(parents=True)
+        (run_dir / "daemon.port").write_text(str(endpoint.getsockname()[1]), encoding="ascii")
+        (run_dir / "daemon.token").write_text("test-token", encoding="ascii")
+        result, context = _enrich(project, home)
+    assert result.stderr == "" and context is not None
+    assert "utils.py" in context and "Index freshness" not in context
+
+
+def test_enrichment_missing_database_can_report_freshness(production_index):
+    project, home, db_path = production_index
+    db_path.unlink()
+
+    def respond(request):
+        return _job_list_response(request, [_job_response(project, "main.py")])
+
+    with EnrichmentEndpoint(home, respond):
+        result, context = _enrich(project, home)
+    assert result.stderr == "" and context is not None
+    assert "status=running" in context and "[Logic Context]" not in context
+    assert not db_path.exists()
+
+
+def test_enrichment_missing_target_does_not_create_title_output(production_index):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        connection.execute("DELETE FROM files WHERE path='main.py'")
+        connection.commit()
+    result, context = _enrich(project, home)
+    assert result.stderr == "" and context is None
+
+
+@pytest.mark.parametrize("promoted_status", ["pending", "running", "succeeded", "failed"])
+def test_enrichment_promote_observes_current_job_state(production_index, promoted_status):
+    project, home, _db_path = production_index
+
+    def respond(request):
+        if request["cmd"] == "list_jobs":
+            return _job_list_response(request, [_job_response(project, "main.py", "pending")])
+        if request["cmd"] == "promote_job":
+            assert request["priority"] == "interactive"
+            return {"type": "promoted", "job": _job_response(project, "main.py", promoted_status), "changed": True}
+        assert request["cmd"] == "submit_job"
+        assert request["priority"] == "interactive"
+        return {"type": "submitted", "job": _job_response(project, "main.py", "pending", 2), "created": True}
+
+    with EnrichmentEndpoint(home, respond) as endpoint:
+        result, context = _enrich(project, home)
+    assert result.stderr == ""
+    commands = [request["cmd"] for request in endpoint.requests]
+    assert commands[:2] == ["list_jobs", "promote_job"]
+    assert commands.count("submit_job") == int(promoted_status == "failed")
+    expected = {"pending": "pending", "running": "running", "failed": "retrying"}.get(promoted_status)
+    if expected is None:
+        assert context is None
+    else:
+        assert context is not None and f"status={expected}" in context
+
+
+@pytest.mark.parametrize("status", ["succeeded", "running", "failed", "cancelled", "cancel_requested", "superseded"])
+def test_enrichment_all_job_states_preserve_actions(production_index, status):
+    project, home, _db_path = production_index
+
+    def respond(request):
+        if request["cmd"] == "list_jobs":
+            return _job_list_response(request, [_job_response(project, "main.py", status)])
+        assert request["cmd"] == "submit_job"
+        return {"type": "submitted", "job": _job_response(project, "main.py", "pending", 2), "created": True}
+
+    with EnrichmentEndpoint(home, respond) as endpoint:
+        result, context = _enrich(project, home)
+    assert result.stderr == ""
+    should_retry = status not in {"succeeded", "running"}
+    assert sum(request["cmd"] == "submit_job" for request in endpoint.requests) == int(should_retry)
+    if status == "succeeded":
+        assert context is None
+    else:
+        assert context is not None
+        assert f"status={'retrying' if should_retry else 'running'}" in context
+
+
+def test_enrichment_display_caps_do_not_limit_import_job_coordination(production_index):
+    project, home, db_path = production_index
+    imports = [f"library{index:02}.py" for index in range(30)]
+    _fixture_imports(db_path, imports)
+    before = _index_rows(db_path)
+
+    # 提升请求以 job_id 寻址，保留同一作业的路径和状态。
+    jobs = {}
+
+    def coordinated_response(request):
+        if request["cmd"] == "list_jobs":
+            path = request["file_path"]
+            identifier = len(jobs) + 1
+            status = ["pending", "running", "failed"][int(path[7:9]) % 3] if path.startswith("library") else "running"
+            job = _job_response(project, path, status, identifier)
+            jobs[identifier] = job
+            return _job_list_response(request, [job])
+        if request["cmd"] == "promote_job":
+            return {"type": "promoted", "job": jobs[request["job_id"]], "changed": True}
+        assert request["cmd"] == "submit_job"
+        return {"type": "submitted", "job": _job_response(project, request["file_path"], "pending", 100), "created": True}
+
+    with EnrichmentEndpoint(home, coordinated_response) as endpoint:
+        result, context = _enrich(project, home)
+    assert result.stderr == "" and context is not None
+    inspected = {request["file_path"] for request in endpoint.requests if request["cmd"] == "list_jobs"}
+    assert inspected == set(imports) | {"main.py"}
+    assert sum(request["cmd"] == "promote_job" for request in endpoint.requests) == 10
+    assert sum(request["cmd"] == "submit_job" for request in endpoint.requests) == 10
+    for status in ("pending", "running", "retrying"):
+        line = next(line for line in context.splitlines() if f"status={status}" in line)
+        assert len(re.findall(r"library\d{2}\.py|main\.py", line)) <= 3
+        _assert_omission(line)
+    assert "related_files=31" in context
+    assert len(re.findall(r"library\d{2}\.py", _direction(context, "Imports:"))) == 15
+    assert _index_rows(db_path) == before
+
+
+@pytest.mark.parametrize("failure", ["eof", "malformed", "wrong_type", "timeout", "daemon_error"])
+def test_enrichment_post_connect_failures_do_not_emit_body(production_index, failure):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.commit()
+    release = threading.Event()
+
+    def respond(connection, _request, _index):
+        if failure == "timeout":
+            assert release.wait(timeout=5)
+        elif failure == "malformed":
+            connection.sendall(b"not-json\n")
+        elif failure == "wrong_type":
+            connection.sendall(b'{"type":"ack"}\n')
+        elif failure == "daemon_error":
+            connection.sendall(b'{"type":"error","code":"fixture_error","message":"synthetic failure"}\n')
+
+    with FakeEndpoint(home, respond):
+        try:
+            result, context = _enrich(project, home)
+        finally:
+            release.set()
+    assert context is None and result.stdout == ""
+    assert "remy-hook:" in result.stderr
+
+
+def test_enrichment_lost_submit_response_is_not_replayed(production_index):
+    project, home, _db_path = production_index
+
+    def respond(request):
+        if request["cmd"] == "list_jobs":
+            return _job_list_response(request, [_job_response(project, "main.py", "failed")])
+        assert request["cmd"] == "submit_job"
+        return None
+
+    with EnrichmentEndpoint(home, respond) as endpoint:
+        result, context = _enrich(project, home)
+    assert context is None and "remy-hook:" in result.stderr
+    assert [request["cmd"] for request in endpoint.requests] == ["list_jobs", "submit_job"]
 
 
 def test_hook_timeout_distributions_are_recorded(tmp_path):

@@ -712,6 +712,33 @@ iterdump 一致，`tests/test_run_routing.py` 覆盖 run.py 路由（结构段 s
 失败改输出诊断而非回退，enrichment 在 daemon 停止时仍可用
 （INV-R1，`test_daemon_ipc.py`）。
 
+## 富化输出契约
+
+从工作区根目录使用已有开发依赖运行：
+
+```bash
+cargo build --workspace --offline --manifest-path Remy-CC/remy-cc/Cargo.toml
+cargo test --offline --manifest-path Remy-CC/remy-cc/Cargo.toml -p remy-cc hook_client::tests
+python -m pytest Remy-CC/tests/test_daemon_ipc.py -q -p no:cacheprovider
+python -m pytest Remy-CC/tests/test_remy_config.py -q -p no:cacheprovider
+pyright -p Remy-CC/pyrightconfig.json
+```
+
+IPC 套件实际调用 `target/debug/remy-cc`，不是 release 二进制。现有 skip 检查只检测缺工具或缺二进制，不检测陈旧产物；先从待验收源码构建。缺依赖、陈旧或缺失二进制、必需用例 skip 和失败都是阻塞，不算通过；不得自动安装依赖制造通过结果。
+
+生产 DDL 夹具读取 `skills/remy-index/schema.sql`；`test_enrichment_rust_scan_uses_production_index` 还通过 Rust scan 生成数据库。原 Python oracle 夹具保留兼容回归。模块内环境夹具隔离 HOME、USERPROFILE、REMY_CC_HOME、CLAUDE_CONFIG_DIR，并清除影响样本的 Remy 和模型配置。所有项目及 home 都位于临时目录，IPC 端点仅绑定 loopback。不使用部署目录、真实模型凭据、模型请求或远端服务；共享测试辅助函数在这些局部控制以外仍继承环境。
+
+覆盖范围：
+- `test_enrichment_neighbors_are_stable_under_permutation_and_indexes`、重复边及混合/缺失/未知类别测试：在生产、覆盖及无边索引布局下验收确定性选择与证据保留。
+- `test_enrichment_via_examples_are_bounded_without_losing_categories`、imports 回退、长标识/标题及 Unicode 预算测试：完整标识、明确省略、每方向/imports 上限、回退条件保持，以及包含包装和说明的 4,000 Unicode 标量字符上界。
+- `test_enrichment_body_and_freshness_output_matrix`、`test_enrichment_promote_observes_current_job_state`、`test_enrichment_all_job_states_preserve_actions`、`test_enrichment_display_caps_do_not_limit_import_job_coordination`：输出/权限规则保持，协调范围不受展示 imports 截断影响。
+- 初始连接拒绝、缺库/目标、连接后故障、数据库错误和提交响应丢失测试：初连失败仍可提供正文，连接后错误输出诊断，不重放结果未知的提交。
+- 配置测试覆盖用户/项目/环境优先级及既有档位、条目和签名前缀行为；配置注册表不新增预算字段。
+
+Rust 单测 `complete_context_counts_unicode_at_budget_boundary`、`evidence_and_full_entries_remain_bounded` 检查精确预算与最小状态/方向输出。`via_with_embedded_nul_is_bounded_before_display` 验证SQLite文本长度在NUL处结束时仍受字节与标量字符界限约束。`body_snapshot_survives_concurrent_commit` 固定读取快照，同步另一个 writer 的提交，核对旧元数据/详情/证据，再核对新快照；`body_snapshot_releases_on_success_and_error` 检查成功、空结果与 SQL 错误后的释放。这些是限定夹具，不证明全部交错行为。IPC 新鲜度是独立观测，不与正文共享原子快照。
+
+资源对比保留前后源码和二进制身份，使用相同生产 DDL、2/201/1001 文件、高扇出及 500 条 imports 夹具，记录预热、样本数、中位数和最近秩 p95。端到端进程时间包含启动、配置和路径归一化，不只是 SQL 时间。不同并发负载下的测量不能当因果证据；既有超时/资源测试必须通过，影响目标的新增开销须审视。字符数量不证明 token 节省、模型质量或性能改善。
+
 ## query_dependencies 专项套（Rust 单实现）
 
 `tests/test_mcp_dependencies.py` 是 `query_dependencies` MCP tool 的验收面。

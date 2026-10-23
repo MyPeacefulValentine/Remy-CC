@@ -842,6 +842,33 @@ provider arm are deleted in the same batch; the daemon suites run rust-only
 falling back, and enrichment stays available without a running daemon
 (INV-R1, `test_daemon_ipc.py`).
 
+## Enrichment output contract
+
+Run from the workspace root with existing development dependencies:
+
+```bash
+cargo build --workspace --offline --manifest-path Remy-CC/remy-cc/Cargo.toml
+cargo test --offline --manifest-path Remy-CC/remy-cc/Cargo.toml -p remy-cc hook_client::tests
+python -m pytest Remy-CC/tests/test_daemon_ipc.py -q -p no:cacheprovider
+python -m pytest Remy-CC/tests/test_remy_config.py -q -p no:cacheprovider
+pyright -p Remy-CC/pyrightconfig.json
+```
+
+The IPC suite uses `target/debug/remy-cc`, not the release binary. Its existing skip check detects missing tools/binaries, not stale binaries: build from the source under acceptance first. Missing dependencies, stale/missing binaries, skipped required cases, and failures are blockers, not passes. Do not install dependencies automatically to manufacture a result.
+
+The production-DDL fixture reads `skills/remy-index/schema.sql`; `test_enrichment_rust_scan_uses_production_index` also generates a database through the Rust scan command. Existing Python-oracle fixtures remain as compatibility coverage. The module-local environment fixture isolates HOME, USERPROFILE, REMY_CC_HOME and CLAUDE_CONFIG_DIR and clears sample-affecting Remy/model settings. All projects and homes are temporary, and IPC endpoints bind loopback only. The suite does not use deployment directories, real model credentials, model requests, or remote services; the shared test helper still inherits the environment outside this local control.
+
+Coverage includes:
+- `test_enrichment_neighbors_are_stable_under_permutation_and_indexes`, duplicate-edge and mixed/missing/unknown-category tests: bounded deterministic selection and evidence preservation with production, covering, and absent edge indexes.
+- `test_enrichment_via_examples_are_bounded_without_losing_categories`, imports fallback, long identity/title and Unicode-budget tests: complete identifiers, explicit omission, per-direction/import caps, unchanged fallback conditions, and a 4,000-Unicode-scalar limit including the wrapper and notices.
+- `test_enrichment_body_and_freshness_output_matrix`, `test_enrichment_promote_observes_current_job_state`, `test_enrichment_all_job_states_preserve_actions`, and `test_enrichment_display_caps_do_not_limit_import_job_coordination`: unchanged permission/output rules and coordination beyond the displayed imports.
+- Initial refusal, missing database/target, post-connect failure, database-error, and lost-submit-response tests: body availability at initial IPC failure, diagnostics after connection, and no replay of an unknown submission outcome.
+- Configuration tests cover user/project/environment precedence and existing tier, entry, and signature-prefix behavior; the configuration registry does not gain a budget field.
+
+Rust tests `complete_context_counts_unicode_at_budget_boundary` and `evidence_and_full_entries_remain_bounded` cover precise budget accounting and minimal state/direction output. `via_with_embedded_nul_is_bounded_before_display` checks the byte and scalar limits even when SQLite text length stops at NUL. `body_snapshot_survives_concurrent_commit` pins a read snapshot, synchronizes a separate writer commit, and checks old metadata/details/evidence followed by a new snapshot; `body_snapshot_releases_on_success_and_error` checks release after successful, empty, and SQL-error paths. These are bounded fixtures, not a proof of every interleaving. IPC freshness is a separate observation, not the same atomic snapshot as the body.
+
+For resource comparison, preserve before/after source and binary identities, use the same production DDL and 2/201/1001-file, high-fanout and 500-import fixtures, and record warmups, sample count, median and nearest-rank p95. End-to-end process time includes launch, configuration and path normalization, not only SQL. Do not compare runs under different concurrent loads as causal evidence. Existing timeout/resource tests must pass; new overhead affecting the goal requires review. Character counts do not establish token savings, model quality, or performance improvement.
+
 ## query_dependencies dedicated suite (Rust single-implementation)
 
 `tests/test_mcp_dependencies.py` is the acceptance surface for the
