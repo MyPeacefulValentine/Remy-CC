@@ -16,6 +16,44 @@ Install the optional high-precision parser packages with:
 python -m pip install -r requirements-tree-sitter.txt
 ```
 
+## MCP Minimal view and metadata contracts
+
+Run these targeted checks from the workspace root (the directory containing
+`Remy-CC/`), using the existing development dependencies:
+
+```bash
+python -m pytest Remy-CC/tests/test_injector.py Remy-CC/tests/test_mcp_minimal.py -q -p no:cacheprovider
+cargo build --release --workspace --offline --manifest-path Remy-CC/remy-cc/Cargo.toml
+python -m pytest Remy-CC/tests/test_mcp_rust_parity.py -k "metadata_contract or tool_listing or byte_parity or byte_groups_leave_db_unchanged" -q -p no:cacheprovider
+```
+
+The Python checks use temporary SQLite fixtures to verify zh-CN/en statistics,
+cluster-map-before-query-entry ordering, the three short entries, locators,
+usable short summaries and localized placeholders. They cover fixed database
+`meta.last_updated` and missing-value `Unknown`, the stale-summary barrier and
+fallback to older usable versions, hint-only early returns for missing or
+malformed-JSON templates, and existing missing/empty database and rendering
+error behavior. Do not run the real workspace injector to manufacture results.
+
+The Rust metadata checks are
+`test_server_instructions_metadata_contract` (actual
+`initialize.instructions`) and `test_navigate_description_metadata_contract`
+(actual `tools/list` description). The selection also preserves the 13-tool
+listing, byte-parity groups, and database snapshot hash checks. Review input
+schemas against the unchanged baseline definitions and diff; an `object` type
+check alone is not full schema-compatibility evidence. The temporary fixture
+prewarms a synthetic navigation cache, but this selection does not execute
+`query_navigate` or make model/network requests, use real credentials, install,
+restart, or touch real deployment directories. The Python server remains a
+development-time rendering oracle, not the production host.
+
+Metadata acceptance requires a release binary built from the changed source.
+Missing dependencies, missing/stale binaries, and skipped checks are acceptance
+blockers, not passes; report them without automatically installing anything.
+These commands document the acceptance procedure, not results from this change.
+Passing text/rendering checks would not establish token savings, performance,
+or model-behavior improvements.
+
 ## Verification baseline
 
 The repository baseline before P0.1a/P0.1b implementation contained 454 collected tests. The P0.6 function-pointer pattern correction verification collected 512 passing tests on 2026-08-01.

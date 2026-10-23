@@ -1,5 +1,4 @@
 import json
-import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -32,50 +31,104 @@ def _create_db(path, clusters=None, files_count=5, symbols_count=20):
     return db
 
 
+def _assert_short_entry(text, lang):
+    assert text.count("query_") == 3
+    for call in ("query_symbol(name)", "query_search(text)", "query_dependencies(files)"):
+        assert f"- `{call}`" in text
+    assert "MCP Available" not in text
+    assert "MCP available" not in text
+    assert "Code Intelligence" not in text
+    assert "| Scenario | Tool | Purpose |" not in text
+    assert "| 场景 | Tool | 用途 |" not in text
+    assert "When to use" not in text
+    assert "使用时机" not in text
+    if lang == "zh-CN":
+        assert "## 查询入口" in text
+        assert "仅在本会话已连接 MCP 时可用" in text
+        assert "核实实现或准备修改时仍需读取源码" in text
+        assert "不证明连接状态或索引新鲜度" in text
+    else:
+        assert "## Query Entry Points" in text
+        assert "only when this session is connected to MCP" in text
+        assert "read source to verify implementation or prepare edits" in text
+        assert "does not establish connection status or index freshness" in text
+
+
 class TestRenderMcpMinimal:
-    def test_no_clusters(self, tmp_path):
+    @pytest.mark.parametrize("lang", ["zh-CN", "en"])
+    def test_no_clusters(self, tmp_path, lang):
         db = _create_db(str(tmp_path / "test.db"), clusters=None)
         output = []
-        _render_mcp_minimal(db, output, "en")
-        db.close()
+        try:
+            _render_mcp_minimal(db, output, lang)
+        finally:
+            db.close()
         text = "\n".join(output)
-        assert "Files: 5" in text
-        assert "Symbols: 20" in text
+        assert "Files: 5 | Symbols: 20 | Clusters: 0" in text
         assert "Cluster Overview" not in text
+        assert "集群概览" not in text
+        assert "| :-- |" not in text
+        _assert_short_entry(text, lang)
 
-    def test_with_clusters_zh(self, tmp_path):
+    @pytest.mark.parametrize(
+        "lang, map_title, entry_title, columns, placeholder",
+        [
+            ("zh-CN", "## 集群概览", "## 查询入口", "| 集群 | 文件数 | 描述 |", "(暂无描述)"),
+            ("en", "## Cluster Overview", "## Query Entry Points", "| Cluster | Files | Description |", "(no summary)"),
+        ],
+    )
+    def test_map_precedes_short_entry(self, tmp_path, lang, map_title, entry_title, columns, placeholder):
         clusters = [
-            ("core", "核心模块", ["src/f0.py::fn0", "src/f1.py::fn1"], 3),
-            ("api", "API 层", ["src/f2.py::fn2"], 2),
+            ("api", None, ["src/f2.py::fn2"], 2),
+            ("core", "Core", ["src/f0.py::fn0", "src/f1.py::fn1"], 3),
         ]
         db = _create_db(str(tmp_path / "test.db"), clusters=clusters)
+        db.execute(
+            "INSERT INTO summary_versions (node_kind, node_ref, version, summary, status, created_at) "
+            "VALUES ('cluster', 'core', 1, ?, 'ok', '2025-01-01T00:00:00')",
+            (json.dumps({"short": "Core services", "full": "Full description not shown"}),),
+        )
+        db.commit()
         output = []
-        _render_mcp_minimal(db, output, "zh-CN")
-        db.close()
+        try:
+            _render_mcp_minimal(db, output, lang)
+        finally:
+            db.close()
         text = "\n".join(output)
-        assert "集群概览" in text
-        assert "核心模块" in text
-        assert "描述" in text
-        assert "使用时机" in text
+        stats = "> Files: 5 | Symbols: 20 | Clusters: 2"
+        core_row = "| Core (core) | 3 | Core services |"
+        api_row = f"| api | 2 | {placeholder} |"
+        assert text.index(stats) < text.index(map_title) < text.index(columns)
+        assert text.index(columns) < text.index(core_row) < text.index(api_row) < text.index(entry_title)
+        assert text.count("| :-- | :-- | :-- |") == 1
+        assert "Full description not shown" not in text
+        assert "src/f0.py::fn0" not in text
+        _assert_short_entry(text, lang)
 
-    def test_with_clusters_en(self, tmp_path):
-        clusters = [
-            ("core", "Core", ["src/f0.py::fn0"], 3),
-        ]
-        db = _create_db(str(tmp_path / "test.db"), clusters=clusters)
+    @pytest.mark.parametrize("lang", ["zh-CN", "en"])
+    @pytest.mark.parametrize("broken_template", ["missing", "invalid_json"])
+    def test_template_error_only_conditional_hint(self, tmp_path, lang, broken_template):
+        db = _create_db(
+            str(tmp_path / "test.db"),
+            clusters=[("core", "Core", ["src/f0.py::fn0"], 3)],
+        )
+        if broken_template == "invalid_json":
+            (tmp_path / "mcp_minimal_template.json").write_text("{invalid", encoding="utf-8")
         output = []
-        _render_mcp_minimal(db, output, "en")
-        db.close()
+        try:
+            with patch("injector.os.path.dirname", return_value=str(tmp_path)):
+                _render_mcp_minimal(db, output, lang)
+        finally:
+            db.close()
+        expected = (
+            "> 若本会话已连接 MCP，可使用 query_symbol / query_search / query_dependencies；核实实现需要读取源码。"
+            if lang == "zh-CN" else
+            "> If this session is connected to MCP, use query_symbol / query_search / query_dependencies; read source to verify implementation."
+        )
+        assert output == [expected]
         text = "\n".join(output)
-        assert "Cluster Overview" in text
-        assert "When to use" in text
-        assert "query_symbol" in text
-
-    def test_template_missing_fallback(self, tmp_path):
-        db = _create_db(str(tmp_path / "test.db"))
-        output = []
-        with patch("injector.os.path.dirname", return_value=str(tmp_path)):
-            _render_mcp_minimal(db, output, "en")
-        db.close()
-        text = "\n".join(output)
-        assert "MCP available" in text
+        assert "Files:" not in text
+        assert "Core" not in text
+        assert "Cluster Overview" not in text
+        assert "集群概览" not in text
+        assert "MCP available" not in text

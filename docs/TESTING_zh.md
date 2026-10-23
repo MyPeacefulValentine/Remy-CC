@@ -26,6 +26,36 @@ python -m pip install -r requirements-dev.txt
 python -m pip install -r requirements-tree-sitter.txt
 ```
 
+## MCP Minimal 视图与元数据契约
+
+从工作区根目录（包含 `Remy-CC/` 的目录）使用现有开发依赖执行定向检查：
+
+```bash
+python -m pytest Remy-CC/tests/test_injector.py Remy-CC/tests/test_mcp_minimal.py -q -p no:cacheprovider
+cargo build --release --workspace --offline --manifest-path Remy-CC/remy-cc/Cargo.toml
+python -m pytest Remy-CC/tests/test_mcp_rust_parity.py -k "metadata_contract or tool_listing or byte_parity or byte_groups_leave_db_unchanged" -q -p no:cacheprovider
+```
+
+Python 检查使用临时 SQLite fixture 核对 zh-CN/en 统计、集群地图先于短入口的
+顺序、三个查询入口、定位信息、可用 short 摘要及本地化占位符；覆盖固定数据库
+`meta.last_updated` 与缺失时的 `Unknown`、stale 摘要屏障与旧可用版本回溯、
+模板缺失或 JSON 损坏时仅提示提前返回，以及既有无库/空库和渲染异常行为。
+不得运行真实工作区 injector 来制造结果。
+
+Rust 元数据检查为 `test_server_instructions_metadata_contract`（实际
+`initialize.instructions`）和 `test_navigate_description_metadata_contract`
+（实际 `tools/list` description）。所选范围还保留 13 工具清单、字节平价
+分组和数据库快照 hash 检查。输入 schema 应对照未变化的基线定义与 diff；
+仅检查 `object` 类型不构成完整 schema 兼容证据。临时 fixture 会预热合成导航
+缓存，但此选择不执行 `query_navigate`，不请求模型或网络，不使用真实凭据，
+不安装、重启或触及真实部署目录。Python 服务器仍是开发期渲染 oracle，
+不是生产宿主。
+
+元数据验收要求使用本次源码构建的 release 二进制。缺依赖、缺失/旧二进制及
+skip 均为验收阻塞，不算通过；报告阻塞，不自动安装。上述命令说明验收流程，
+不表示本次修改已经执行验证。文本/渲染检查通过也不证明 token 节省、性能或
+模型行为改善。
+
 ## 验证基线
 
 P0.1a/P0.1b实施前，仓库工作树可收集454项测试。2026-08-01的P0.6函数指针pattern修正验证收集并通过512项测试。

@@ -52,7 +52,7 @@ Remy 不追求全自动化或多智能体协作；非只读类技能需要用户
 
 - **系统提示词**（`CLAUDE.md`、`style.md`、输出风格定义）规定了工程原则、沟通约束和禁止行为，构成会话启动时加载的静态行为基线。
 - **运行时钩子**（hooks）在 Claude Code 事件上自动触发——每次工具调用前、每条用户消息发送时、以及会话生命周期的关键节点。它们按事件上下文注入短提醒，检查部分任务包、路径和代理条件，在读取时追加调用关系并维护项目快照。辅助钩子不批准调用；运行时检查与模型遵循的文字规则具有不同边界。
-- **MCP 服务器**（`remy-cc mcp`，由 Rust 二进制承载；Python oracle 保留在 `remy-src/index_mcp_server.py` 供开发期差分测试）是基于 stdio 的 Model Context Protocol 服务器，会话启动时自动拉起。暴露 13 个代码智能查询 tool（`query_symbol`、`query_symbol_summary`、`query_file_summary`、`query_callers`、`query_callees`、`query_impact`、`query_patterns`、`query_search`、`query_flow`、`query_cluster_summary`、`query_cluster_files`、`query_navigate`、`query_dependencies`），使 Claude 可直接访问语义代码图，无需启动子进程。注入系统固定使用 MCP Minimal 视图：集群概览加 MCP 工具指引，详情按需查询。
+- **MCP 服务器**（`remy-cc mcp`，由 Rust 二进制承载；Python oracle 保留在 `remy-src/index_mcp_server.py` 供开发期差分测试）是基于 stdio 的 Model Context Protocol 服务器，会话启动时自动拉起。暴露 13 个代码智能查询 tool（`query_symbol`、`query_symbol_summary`、`query_file_summary`、`query_callers`、`query_callees`、`query_impact`、`query_patterns`、`query_search`、`query_flow`、`query_cluster_summary`、`query_cluster_files`、`query_navigate`、`query_dependencies`），使 Claude 可直接访问语义代码图，无需启动子进程。注入系统固定渲染 MCP Minimal 视图：索引统计、集群地图和短查询入口；会话已连接时，详情按需查询。
 - **技能**（skills）是需要手动调用的斜杠命令（`/remy-plan`、`/remy-patch`、`/remy-audit` 等），用于执行结构化的多步骤开发任务。每个技能都定义了明确的输入、输出和停止条件。
 
 这四层之间存在设计上的耦合。钩子负责维护技能所依赖的上下文——文件树、语义代码索引、会话历史都通过生命周期事件自动更新。MCP 服务器与钩子共享 SQLite 数据库（`logic_index.db`，WAL 模式并发读）。反过来，技能产出的工件（任务包、变更日志、审计报告）也会被钩子在工具调用时校验。例如，`/remy-patch` 按任务包变更提案限制自身流程范围，而 `pre_tool_guard` 只检查部分证据引用，不执行逐文件授权白名单。原生 Markdown 计划不会自动转换为任务包。现有整工具 allow 规则保留；任务包存在或权限允许均不证明用户已授权。
@@ -107,11 +107,11 @@ Remy 不追求全自动化或多智能体协作；非只读类技能需要用户
 | `query_navigate` | 按自然语言意图跨 cluster → file → symbol 排序，含相关性评分 |
 | `query_dependencies` | 文件级导入/包含关系（up/down/both）——调用图不表达的纯导入依赖 |
 
-服务器包含**索引新鲜度检测**：每个会话的首次 tool 调用时，比较存储的 `source_commit` 与当前 git HEAD（非 git 项目回退到 struct_hash 抽样）。若 >20% 的文件不一致，在 tool 响应中附加警告。
+服务器在 **MCP 进程启动时计算共享索引新鲜度警告**：比较存储的 `source_commit` 与 git HEAD，提交相同时检查已跟踪脏文件数量，无法比较提交时使用 struct_hash 抽样。警告在进程生命周期内复用，不逐查询重算；以 `Error:` 开头的结果不附此前缀，原样返回。无警告不证明索引当前一致，启动后的源码修改也不会自动产生新警告。
 
-安装时自动注册到 `~/.claude.json`，Claude Code 会话启动时自动拉起。以只读模式访问 SQLite 逻辑索引。通过 `remy-cc config` 的"MCP 服务器"分组配置参数。
+安装时自动注册到 `~/.claude.json`，Claude Code 会话启动时自动拉起。查询使用以读写标志打开的短生命周期 SQLite 连接并设置 WAL；普通事实、图和搜索查询不写入索引记录。`query_navigate` 命中可解析缓存时直接返回；缓存未命中且有候选和已配置 API key 时，可能把意图及候选索引信息发送给配置的模型服务。无 key 时使用启发式。可解析且非空的模型排名会尝试写入 `judge_cache`；写入失败不证明排名已保存。通过 `remy-cc config` 的“MCP 服务器”分组及共享模型服务配置设置参数。
 
-上下文注入系统固定使用 **MCP Minimal 模式**——仅注入集群概览和 MCP 工具使用指引（约 1 KB）。Claude 通过 `query_symbol` / `query_callers` / `query_impact` 按需查询详情。
+上下文注入系统固定渲染 **MCP Minimal 模式**，不检查 MCP 连接状态：文件/符号/集群统计、数据库 `meta.last_updated` 记录的索引时间（缺失时为 `Unknown`，不是视图生成时间），随后展示含 `label (name)` 定位信息、当前可用 short 摘要或本地化占位符的集群地图。地图之后是 `query_symbol` / `query_search` / `query_dependencies` 短入口，仅适用于已连接 MCP 的会话。详细查询指引与副作用边界由服务器 instructions 和工具 description 承担；索引摘要及推断关系用于定位，核实实现仍需读取源码。没有测量时，不承诺上下文大小、token 节省或模型行为收益。
 
 ### Skills（手动调用）
 

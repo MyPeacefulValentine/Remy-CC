@@ -38,7 +38,7 @@ If `REMY_MCP_SERVER_ENABLED=false`, the server prints a note to stderr and exits
                                                      └──────────────────────────┘
 ```
 
-**Data flow**: the Rust `remy-cc scan` scanner (Python `struct_scan.py` remains a development-period tool for the oracle and tests) writes symbols, edges, and patterns into `logic_index.db` under the project scan lock. The MCP server opens short-lived read connections (WAL + `busy_timeout=3000`, no write path — INV-R2) per query; MCP reads remain concurrent with the active writer. Query semantics were migrated from the Python owner modules byte-for-byte (H.4 baseline, `docs/MCP_RUST_PARITY_BASELINE.md`).
+**Data flow**: the Rust `remy-cc scan` scanner (Python `struct_scan.py` remains a development-period tool for the oracle and tests) writes symbols, edges, and patterns into `logic_index.db` under the project scan lock. The MCP server opens short-lived connections with read/write flags (WAL + `busy_timeout=3000`) per query; ordinary fact/graph/search queries do not write indexed records, and WAL allows reads concurrent with the active writer. `query_navigate` can call the configured model service and attempts to cache parseable nonempty model rankings in `judge_cache`; it is not a read-only tool. Query rendering parity is scoped by the H.4 baseline (`docs/MCP_RUST_PARITY_BASELINE.md`), not a guarantee that every tool has no side effects.
 
 ## Startup & Registration
 
@@ -67,6 +67,8 @@ The server is registered in `~/.claude.json` during installation (template: `rem
 4. **`serve(stdio())`**: starts the tokio runtime and begins accepting JSON-RPC requests.
 
 ## Tool Reference
+
+The server's `initialize.instructions` carries cross-tool selection guidance; `tools/list` exposes all 13 registered tools and their descriptions and input schemas. Use symbol/file/cluster summaries for orientation, `query_symbol` or `query_search` to locate definitions, callers/callees/impact/flow for call relationships, and `query_dependencies` for file-level imports/includes. Call graphs do not replace import graphs. English search text and navigation intents are recommended because index summaries are stored in English. These tools cover indexed code, not configuration files, templates, or other non-index assets. Read source before editing or verifying implementation; summaries and inferred edges are index evidence, not source verification.
 
 ### query_symbol
 
@@ -380,9 +382,22 @@ exact/prefix/BM25 union (single-word intents additionally try the fuzzy
 channel when all deterministic channels are empty), and file/cluster
 candidates come from a BM25 query over the projection rows (name, path
 tokens, path, and summary columns, weighted). Each layer is capped by its
-quota parameter; only the selected candidates are read and sent to the LLM.
+quota parameter; only the selected candidates are read for ranking.
 Symbol candidates carry their file and cluster, and file candidates carry
-their cluster, so every result supports layer-by-layer drill-down.
+their cluster, supporting layer-by-layer drill-down.
+
+**Before calling**: a parseable `judge_cache` hit returns directly without a
+model request. On a cache miss with candidates and a nonempty configured
+`REMY_LLM_API_KEY`, the query may send the intent plus candidate kind,
+cluster, file/symbol locations, and short summaries to the configured
+`REMY_LLM_BASE_URL` model service. If lexical candidates are empty and a key
+and clusters are available, the candidates become all cluster summaries
+(the per-layer lexical quotas do not bound this fallback). Without a key,
+the query uses heuristics; if no candidates are available it returns a
+no-match/no-index result instead of requesting a ranking. A parseable
+nonempty model ranking attempts an `INSERT OR REPLACE` into `judge_cache`.
+The write result is ignored by the implementation, so returned rankings do
+not prove successful cache persistence.
 
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -393,9 +408,9 @@ The header `source=` label reports the path taken: `llm` (candidate prompt
 ranked by the LLM), `llm-cluster-only` (lexical candidates empty — e.g.
 non-English intents — so all cluster summaries were ranked instead),
 `heuristic` (no LLM configured; deterministic candidate order),
-`heuristic-fallback` (LLM response unparseable), or `cache`. Rankings are
-cached in `judge_cache` under a key derived from the normalized intent,
-`top_k`, the candidate `(node_ref, content_hash)` sequence, and the prompt
+`heuristic-fallback` (model request fails or returns no parseable ranking),
+or `cache`. The cache key derives from the normalized intent, `top_k`,
+the candidate `(kind, node_ref, content_hash)` sequence, and the prompt
 template version — summary writes unrelated to the candidates do not
 invalidate the cache.
 
@@ -504,7 +519,14 @@ On startup, `init_freshness()` (`remy-cc/src/mcp/freshness.rs`) checks whether t
                               └────────────┘
 ```
 
-When a warning is generated, it is prepended to every tool response:
+The warning is computed once at MCP process startup and reused unchanged.
+It is prepended to tool responses unless the result starts with `Error:`;
+those errors are returned as-is. No warning does not prove current index
+consistency: missing/unreadable databases, unavailable checks, or a sample
+below the threshold may also yield no warning. The startup probe does not
+recheck files after subsequent edits.
+
+Example of a prefixed response:
 
 ```
 [Warning: index built at commit a1b2c3d4, current HEAD is e5f6g7h8. Run /remy-index to rebuild.]
@@ -517,11 +539,26 @@ The warning does NOT block tool usage — results are still returned, but may be
 
 ## MCP Minimal Mode
 
-When the MCP server is running, the context injection system (`injector.py`) switches from injecting the full logic tree (~40 KB of symbol signatures and summaries) to a minimal payload (~1 KB):
-- Cluster overview table (cluster name, file count, entry files)
-- MCP tool usage hints (when to use which tool)
+The context injection system (`injector.py`) always renders MCP Minimal;
+it does not check whether the session is connected to an MCP server. On the
+normal path, `.claude/logic_tree_view.md` contains:
+- The index timestamp stored in database `meta.last_updated` (`Unknown` if
+  absent), not the view generation time or proof of freshness.
+- File, symbol, and cluster counts.
+- A cluster map, when clusters exist: `label (name)` locators (or name alone),
+  file counts, and currently usable short summaries or localized placeholders.
+- A short query entry after the map: `query_symbol`, `query_search`, and
+  `query_dependencies`, conditional on the session already being connected.
 
-This reduces the baseline context consumption while maintaining full query capability on demand.
+The bilingual template is a short entry, not the complete tool catalog;
+all 13 tools remain registered in Rust and documented above. Detailed
+selection and side-effect guidance belongs to server instructions and tool
+descriptions. Read source to verify implementation; the index map does not
+establish MCP availability or current source consistency. Missing/unreadable
+or malformed-JSON templates keep the hint-only early-return path without
+statistics or a cluster map. Missing and empty database behavior is unchanged.
+No payload-size, token-saving, performance, or model-behavior benefit is
+claimed here without measurement.
 
 ## Troubleshooting
 
@@ -532,8 +569,8 @@ The database does not exist at the expected path. Run `/remy-index` to generate 
 ### Stale results after code changes
 
 The index is built from a snapshot. If you modify source files after the last scan:
-1. The staleness warning will appear (if >20% files differ).
-2. Run `/remy-index` to rebuild, or wait for the next SessionStart auto-scan.
+1. Read current source to verify the affected implementation; the running MCP process reuses its startup warning and will not automatically add a new one.
+2. Run `/remy-index` to rebuild, or wait for the next SessionStart auto-scan. Rebuilding does not change the warning already held by a running MCP process; a new process computes its own startup warning.
 
 ### MCP server not starting
 
@@ -577,7 +614,7 @@ The Python oracle counterparts (`index_mcp_server.py` + `index_mcp_common/facts/
 
 **INV-3**: `with_freshness(result)` skips the warning prefix when the result starts with `Error:` — error messages are returned as-is (`common.rs`).
 
-**INV-4**: Each query opens a short-lived rusqlite connection (WAL + `busy_timeout=3000`) and never writes — the read path stays out of the daemon write topology (INV-R2).
+**INV-4**: Each query opens a short-lived rusqlite connection with read/write flags (WAL + `busy_timeout=3000`). Ordinary fact/graph/search queries do not write indexed records; `query_navigate` can make an in-process model request and attempts to write parseable nonempty model rankings to `judge_cache`. Cache hits and no-key heuristic results do not take that write path. Failed cache writes are not reported as persistence success.
 
 Historical oracle constraint: the Python FastMCP oracle additionally forbids subprocess calls in tool handlers (Windows ProactorEventLoop deadlock — see Troubleshooting).
 
@@ -587,7 +624,7 @@ Historical oracle constraint: the Python FastMCP oracle additionally forbids sub
 2. Register in `mod.rs`: a `Params` struct (serde defaults + schemars) + a `#[tool]` method wrapping the impl in `self.wrap(...)` + one INSTRUCTIONS line.
 3. Decide the verification surface per `docs/MCP_RUST_PARITY_BASELINE.md` §4.2: a tool with a Python oracle arm joins the differential matrix; a Rust single-implementation tool gets a dedicated suite (see `tests/test_mcp_dependencies.py`) and an entry in the parity `RUST_ONLY_TOOLS` allowlist.
 4. Permission is already covered by the `mcp__remy-index__*` wildcard in `settings.example.json`.
-5. Sync the registration surface: this README (+ `_zh`), the project READMEs, the workspace `CLAUDE.md` tool count, `hooks/doc_manager/mcp_minimal_template.json`, and `docs/TESTING.md` (+ `_zh`).
+5. Sync the registration surface: this README (+ `_zh`), the project READMEs, the workspace `CLAUDE.md` tool count, and `docs/TESTING.md` (+ `_zh`). `hooks/doc_manager/mcp_minimal_template.json` contains only bilingual short query entries, not a complete registration catalog; change it only when those entries themselves need updating.
 
 ### Edge Confidence Tiers
 

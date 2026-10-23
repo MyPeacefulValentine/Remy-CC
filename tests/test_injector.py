@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import sys
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -67,15 +68,15 @@ def _setup_db(claude_dir, files=None, symbols=None, clusters=None, cluster_membe
     return db_path
 
 
-def _inject_cluster_summary(claude_dir, cluster_name, short_value):
+def _inject_cluster_summary(claude_dir, cluster_name, short_value, version=1, status="ok"):
     db_path = os.path.join(claude_dir, "logic_index.db")
     db = sqlite3.connect(db_path)
     payload = json.dumps({"short": short_value, "full": None}, ensure_ascii=False)
     db.execute(
         "INSERT INTO summary_versions "
         "(node_kind, node_ref, version, summary, status, created_at) "
-        "VALUES ('cluster', ?, 1, ?, 'ok', '2025-01-01T00:00:00')",
-        (cluster_name, payload),
+        "VALUES ('cluster', ?, ?, ?, ?, '2025-01-01T00:00:00')",
+        (cluster_name, version, payload, status),
     )
     db.commit()
     db.close()
@@ -112,6 +113,54 @@ class TestGenerateLogicTreeView:
         generate_logic_tree_view(str(temp_project))
         view_path = temp_project / ".claude" / "logic_tree_view.md"
         assert not view_path.exists()
+
+    def test_empty_db_preserves_existing_view(self, temp_project):
+        _setup_db(str(temp_project / ".claude"))
+        view_path = temp_project / ".claude" / "logic_tree_view.md"
+        view_path.write_text("previous view", encoding="utf-8")
+        generate_logic_tree_view(str(temp_project))
+        assert view_path.read_text(encoding="utf-8") == "previous view"
+
+    @pytest.mark.parametrize("lang, label", [
+        ("zh-CN", "索引记录时间"),
+        ("en", "Index Recorded Time"),
+    ])
+    @pytest.mark.parametrize("updated", ["2026-06-12 21:00:00", None])
+    def test_index_recorded_time(self, temp_project, monkeypatch, lang, label, updated):
+        db_path = _setup_db(
+            str(temp_project / ".claude"),
+            files=[("a.py", "h", "P", "Core", "[]")],
+        )
+        monkeypatch.setenv("REMY_LANG", lang)
+        monkeypatch.setenv("REMY_LOGIC_INDEX_DB_PATH", db_path)
+        if updated is None:
+            with sqlite3.connect(db_path) as db:
+                db.execute("DELETE FROM meta WHERE key='last_updated'")
+        generate_logic_tree_view(str(temp_project))
+        text = (temp_project / ".claude" / "logic_tree_view.md").read_text(encoding="utf-8")
+        assert f"> {label}: {updated or 'Unknown'}" in text
+        assert "Last Updated:" not in text
+        assert "Files: 1 | Symbols: 0 | Clusters: 0" in text
+        assert text.index(label) < text.index("query_symbol")
+
+    def test_render_error_preserves_view_and_closes_database(self, temp_project):
+        db_path = _setup_db(
+            str(temp_project / ".claude"),
+            files=[("a.py", "h", "P", "Core", "[]")],
+        )
+        view_path = temp_project / ".claude" / "logic_tree_view.md"
+        view_path.write_text("previous view", encoding="utf-8")
+        db = sqlite3.connect(db_path)
+        tracked_db = Mock(wraps=db)
+        with patch("injector._open_logic_db", return_value=tracked_db), patch(
+            "injector._render_mcp_minimal", side_effect=KeyError("entry_title")
+        ):
+            with pytest.raises(KeyError, match="entry_title"):
+                generate_logic_tree_view(str(temp_project))
+        tracked_db.close.assert_called_once_with()
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            db.execute("SELECT 1")
+        assert view_path.read_text(encoding="utf-8") == "previous view"
 
     def test_minimal_view_generated_unconditionally(self, temp_project):
         _setup_db(
@@ -176,6 +225,29 @@ class TestRenderMcpMinimal:
         )
         text = self._render(temp_project)
         assert "(no summary)" in text
+
+    @pytest.mark.parametrize("lang, placeholder", [
+        ("zh-CN", "(暂无描述)"),
+        ("en", "(no summary)"),
+    ])
+    @pytest.mark.parametrize("latest_status", ["stale", "pending", "corrupt", "oversized_hard"])
+    def test_cluster_summary_selection_preserved(self, temp_project, lang, placeholder, latest_status):
+        claude_dir = str(temp_project / ".claude")
+        _setup_db(
+            claude_dir,
+            files=[("a.py", "h", "P", "Core", "[]")],
+            clusters=[("raw_name", "Label", "[]", 1)],
+        )
+        _inject_cluster_summary(claude_dir, "raw_name", "Earlier usable summary")
+        _inject_cluster_summary(
+            claude_dir, "raw_name", "Latest unusable summary", version=2, status=latest_status
+        )
+        text = self._render(temp_project, lang=lang)
+        expected = placeholder if latest_status == "stale" else "Earlier usable summary"
+        assert f"| Label (raw_name) | 1 | {expected} |" in text
+        assert "Latest unusable summary" not in text
+        if latest_status == "stale":
+            assert "Earlier usable summary" not in text
 
     def test_zh_placeholder_without_summary(self, temp_project):
         _setup_db(
