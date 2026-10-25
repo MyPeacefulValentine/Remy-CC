@@ -93,7 +93,7 @@ Enrichment answers a `Read` that declares a usable `limit` with the neighborhood
 
 Relationships retain their index provenance categories, including mixed, missing, and unknown evidence; synthesized `via` hints may be omitted with an explicit notice. These labels are navigation aids, not source or runtime verification. Truncated output does not claim a complete neighbor list; an oversized identifier is omitted rather than presented as a usable partial path.
 
-The relationship body is read from one SQLite snapshot after job coordination. IPC freshness describes the related files observed for this request, not all daemon jobs or an atomic snapshot shared with the body. If the initial daemon connection fails, the body is still attempted; errors after connection retain the diagnostic/no-output path. Existing `permissionDecision: allow` behavior is retained for nonempty hook output; an empty body and freshness produce no output. This tool permission does not establish approval for a code change.
+The relationship body is read from one SQLite snapshot after job coordination. IPC freshness describes the related files observed for this request, not all daemon jobs or an atomic snapshot shared with the body. If the initial daemon connection fails, the body is still attempted; errors after connection retain the diagnostic/no-output path. Output is context only: the hook states no permission decision, so the host keeps its own permission flow for the Read. Enrichment produces output only for a target inside the request's `cwd`, where the host already reads without a prompt. An empty body and freshness produce no output.
 
 ### MCP Server [📖](remy-src/MCP_README.md)
 

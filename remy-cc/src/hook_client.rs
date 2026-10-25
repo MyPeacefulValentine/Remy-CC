@@ -21,9 +21,7 @@ use input::{Field, Request as HookInput};
 
 // Windows scheduler-quantum floor (15.625 ms): connect needs >= 2 quanta.
 // Read covers one round-trip plus the submit transaction's fsyncs
-// (synchronous=FULL); 3 quanta proved insufficient under CI fsync spikes
-// (M6 recurrence, run 87812349791), so read holds the pre-declared
-// budget of 6 quanta.
+// (synchronous=FULL), so read holds a 6-quantum budget.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(35);
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
 const CONFIG_SCHEMA_VERSION: &str = "1.0.0";
@@ -869,9 +867,9 @@ fn select_by_span(
     if bad_span {
         return Ok(SpanSelection::Degraded("index span unknown"));
     }
-    // Any conflicted definition in the file blocks narrowing: the plan asks for
-    // the conflict check before names are chosen, so a conflicted name outside
-    // the read window still makes the file-level answer the trustworthy one.
+    // Any conflicted definition in the file blocks narrowing: a conflicted name
+    // outside the read window still makes the file-level answer the trustworthy
+    // one.
     let conflicted: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM symbol_occurrences WHERE file_path = ?1)",
         [target],
@@ -1622,7 +1620,6 @@ fn build_hook_output(
     Ok(Some(json!({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
             "additionalContext": context,
         }
     })))

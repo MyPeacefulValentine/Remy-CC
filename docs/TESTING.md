@@ -861,7 +861,7 @@ The production-DDL fixture reads `skills/remy-index/schema.sql`; `test_enrichmen
 Coverage includes:
 - `test_enrichment_neighbors_are_stable_under_permutation_and_indexes`, duplicate-edge and mixed/missing/unknown-category tests: bounded deterministic selection and evidence preservation with production, covering, and absent edge indexes.
 - `test_enrichment_via_examples_are_bounded_without_losing_categories`, imports fallback, long identity/title and Unicode-budget tests: complete identifiers, explicit omission, per-direction/import caps, unchanged fallback conditions, and a 4,000-Unicode-scalar limit including the wrapper and notices.
-- `test_enrichment_body_and_freshness_output_matrix`, `test_enrichment_promote_observes_current_job_state`, `test_enrichment_all_job_states_preserve_actions`, and `test_enrichment_display_caps_do_not_limit_import_job_coordination`: unchanged permission/output rules and coordination beyond the displayed imports.
+- `test_enrichment_body_and_freshness_output_matrix`, `test_enrichment_promote_observes_current_job_state`, `test_enrichment_all_job_states_preserve_actions`, and `test_enrichment_display_caps_do_not_limit_import_job_coordination`: context-only output with no permission field, and coordination beyond the displayed imports.
 - Initial refusal, missing database/target, post-connect failure, database-error, and lost-submit-response tests: body availability at initial IPC failure, diagnostics after connection, and no replay of an unknown submission outcome.
 - Configuration tests cover user/project/environment precedence and existing tier, entry, and signature-prefix behavior; the configuration registry does not gain a budget field.
 

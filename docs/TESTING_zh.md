@@ -731,7 +731,7 @@ IPC 套件实际调用 `target/debug/remy-cc`，不是 release 二进制。现�
 覆盖范围：
 - `test_enrichment_neighbors_are_stable_under_permutation_and_indexes`、重复边及混合/缺失/未知类别测试：在生产、覆盖及无边索引布局下验收确定性选择与证据保留。
 - `test_enrichment_via_examples_are_bounded_without_losing_categories`、imports 回退、长标识/标题及 Unicode 预算测试：完整标识、明确省略、每方向/imports 上限、回退条件保持，以及包含包装和说明的 4,000 Unicode 标量字符上界。
-- `test_enrichment_body_and_freshness_output_matrix`、`test_enrichment_promote_observes_current_job_state`、`test_enrichment_all_job_states_preserve_actions`、`test_enrichment_display_caps_do_not_limit_import_job_coordination`：输出/权限规则保持，协调范围不受展示 imports 截断影响。
+- `test_enrichment_body_and_freshness_output_matrix`、`test_enrichment_promote_observes_current_job_state`、`test_enrichment_all_job_states_preserve_actions`、`test_enrichment_display_caps_do_not_limit_import_job_coordination`：只输出上下文、不含权限字段；协调范围不受展示 imports 截断影响。
 - 初始连接拒绝、缺库/目标、连接后故障、数据库错误和提交响应丢失测试：初连失败仍可提供正文，连接后错误输出诊断，不重放结果未知的提交。
 - 配置测试覆盖用户/项目/环境优先级及既有档位、条目和签名前缀行为；配置注册表不新增预算字段。
 

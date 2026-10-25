@@ -322,7 +322,7 @@ def _enrich(project, home, *, extra_env=None, payload=None):
         return result, None
     output = json.loads(result.stdout)["hookSpecificOutput"]
     assert output["hookEventName"] == "PreToolUse"
-    assert output["permissionDecision"] == "allow"
+    assert "permissionDecision" not in output
     context = output["additionalContext"]
     assert len(context) <= 4000, (len(context), context)
     assert context.startswith("<logic_context>\n")
@@ -706,7 +706,7 @@ def test_enrichment_output_carries_call_context(daemon_home, tmp_path):
     output = json.loads(result.stdout)
     context = output["hookSpecificOutput"]["additionalContext"]
     assert output["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
-    assert output["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert "permissionDecision" not in output["hookSpecificOutput"]
     assert "[Logic Context] main.py" in context
     assert "Calls into:" in context
     assert "utils.py" in context and "helper" in context
