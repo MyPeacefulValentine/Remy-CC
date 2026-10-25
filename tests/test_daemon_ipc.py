@@ -74,13 +74,33 @@ def submit(client, project, file_path="src/main.py", priority="background"):
     )
 
 
-def _hook_payload(tool_name, project, file_path):
+def _hook_payload(tool_name, project, file_path, **tool_input):
     return json.dumps(
         {
             "tool_name": tool_name,
-            "tool_input": {"file_path": str(file_path)},
+            "tool_input": {"file_path": str(file_path), **tool_input},
             "cwd": str(project),
         }
+    )
+
+
+def _symbol_at(connection, qualified, lineno, end_lineno):
+    """Place one symbol at an explicit span so range fixtures are unambiguous."""
+    connection.execute(
+        "UPDATE symbols SET lineno=?, end_lineno=? WHERE file_path||'::'||name=?",
+        (lineno, end_lineno, qualified),
+    )
+
+
+def _occurrence(connection, qualified, index, lineno, end_lineno, canonical=False):
+    """Add a conflicting instance for `qualified` without touching its canonical row."""
+    file_path, name = qualified.split("::", 1)
+    connection.execute(
+        "INSERT INTO symbol_occurrences(file_path,name,occurrence_index,type,args,lineno,"
+        "end_lineno,hash,is_canonical,conflict_kind,selection_reason) "
+        "VALUES (?,?,?,?,?,?,?,?,?,'signature_variant','earliest_source_position')",
+        (file_path, name, index, "function", "(other)", lineno, end_lineno, "fixture-hash",
+         int(canonical)),
     )
 
 
@@ -1247,6 +1267,430 @@ def test_enrichment_lost_submit_response_is_not_replayed(production_index):
         result, context = _enrich(project, home)
     assert context is None and "remy-hook:" in result.stderr
     assert [request["cmd"] for request in endpoint.requests] == ["list_jobs", "submit_job"]
+
+
+def test_enrichment_declared_range_selects_overlapping_symbols(production_index):
+    """Only symbols overlapping the declared span drive the neighborhood."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_symbol(connection, "main.py::inside", args="(a)")
+        _fixture_symbol(connection, "main.py::outside", args="(b)")
+        _symbol_at(connection, "main.py::run", 1, 10)
+        _symbol_at(connection, "main.py::inside", 20, 30)
+        _symbol_at(connection, "main.py::outside", 40, 50)
+        _fixture_edges(connection, [
+            ("main.py::run", "old.py::from_run", "definite", None),
+            ("main.py::inside", "near.py::from_inside", "definite", None),
+            ("main.py::outside", "far.py::from_outside", "definite", None),
+        ])
+        connection.commit()
+    before = _index_rows(db_path)
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=20, limit=11),
+    )
+    assert result.stderr == "" and context is not None
+    assert "[Read range] selected symbols=1" in context
+    assert "near.py" in context
+    # Unselected symbols and their neighbors stay out of the body.
+    assert "from_inside" in context
+    assert "from_run" not in context and "from_outside" not in context
+    assert _index_rows(db_path) == before
+
+
+def test_enrichment_range_keeps_necessary_neighbor_past_the_file_cap(production_index):
+    """Selection happens before the display cap, so a late but relevant name survives."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_symbol(connection, "main.py::wanted", args="(a)")
+        _symbol_at(connection, "main.py::run", 1, 10)
+        _symbol_at(connection, "main.py::wanted", 20, 30)
+        # Twenty alphabetically earlier neighbors belong to the unread symbol.
+        _fixture_edges(connection, [
+            (f"main.py::run", f"aaa{index:02}.py::noise", "definite", None)
+            for index in range(20)
+        ])
+        _fixture_edges(connection, [("main.py::wanted", "zzz.py::needed", "definite", None)])
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=20, limit=11),
+        extra_env={"REMY_ENRICHMENT_CAP": "3", "REMY_ENRICHMENT_CAP_LARGE": "1"},
+    )
+    assert result.stderr == "" and context is not None
+    assert "needed" in context
+    assert "noise" not in context
+
+
+def test_enrichment_range_evidence_does_not_borrow_unselected_edges(production_index):
+    """Categories and `via` come only from edges the selected symbol owns."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_symbol(connection, "main.py::wanted", args="(a)")
+        _symbol_at(connection, "main.py::run", 1, 10)
+        _symbol_at(connection, "main.py::wanted", 20, 30)
+        _fixture_edges(connection, [
+            ("main.py::wanted", "shared.py::helper", "probable", "wanted-via"),
+            ("main.py::run", "shared.py::helper", "definite", "run-via"),
+        ])
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=20, limit=11),
+    )
+    assert result.stderr == "" and context is not None
+    outgoing = _direction(context, "Calls into:")
+    assert "probable" in outgoing
+    assert "definite" not in outgoing
+    assert "run-via" not in context
+
+
+@pytest.mark.parametrize("reason", ["no_overlap", "unknown_span", "conflicting"])
+def test_enrichment_degrades_to_file_scope(production_index, reason):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_symbol(connection, "main.py::run")
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        if reason == "unknown_span":
+            connection.execute("UPDATE symbols SET end_lineno=NULL WHERE file_path='main.py'")
+        elif reason == "conflicting":
+            _symbol_at(connection, "main.py::run", 90, 95)
+            _occurrence(connection, "main.py::run", 0, 90, 95, canonical=True)
+            _occurrence(connection, "main.py::run", 1, 92, 94)
+        else:
+            _symbol_at(connection, "main.py::run", 1, 10)
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=90, limit=5),
+    )
+    assert result.stderr == "" and context is not None
+    assert "[Read range]" in context
+    # A degraded selection still answers with the file-level overview.
+    assert "utils.py" in context
+    expected = {
+        "no_overlap": "no overlapping symbol",
+        "unknown_span": "index span unknown",
+        "conflicting": "conflicting symbol definition",
+    }[reason]
+    assert expected in context
+
+
+def test_enrichment_range_with_no_selected_neighbors_keeps_its_scope(production_index):
+    """An empty selected neighborhood is not a claim that the file has no relations."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_symbol(connection, "main.py::focus", args="(a)")
+        _symbol_at(connection, "main.py::run", 1, 10)
+        _symbol_at(connection, "main.py::focus", 20, 30)
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.commit()
+    _fixture_imports(db_path, ["sentinel.py"])
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=20, limit=11),
+    )
+    assert result.stderr == "" and context is not None
+    assert "[Read range] selected symbols=1" in context
+    assert "no indexed neighbors" in context
+    assert "sentinel.py" not in context
+    assert "utils.py" not in context
+
+
+def test_enrichment_imports_fallback_still_answers_raw_file_relations(production_index):
+    """Only a file with no relations at all still falls back to imports."""
+    project, home, db_path = production_index
+    _fixture_imports(db_path, ["sentinel.py"])
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=1, limit=5),
+    )
+    assert result.stderr == "" and context is not None
+    assert "Imports:" in context and "sentinel.py" in context
+
+
+def test_enrichment_range_keeps_remote_consumers(production_index):
+    """Inbound consumers may live outside the target file and have no span there."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_symbol(connection, "main.py::focus", args="(a)")
+        _symbol_at(connection, "main.py::run", 1, 10)
+        _symbol_at(connection, "main.py::focus", 20, 30)
+        _fixture_edges(connection, [("remote.py::caller", "main.py::focus", "definite", None)])
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=20, limit=11),
+    )
+    assert result.stderr == "" and context is not None
+    incoming = _direction(context, "Called by:")
+    assert "remote.py" in incoming
+
+
+def test_enrichment_unattributed_caller_degrades_to_file_scope(production_index):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_symbol(connection, "main.py::run")
+        _symbol_at(connection, "main.py::run", 1, 10)
+        # Insert directly: the helper would create the matching caller symbol.
+        connection.execute(
+            "INSERT INTO edges(source_file,caller,callee,callee_file,callee_qualified,provenance) "
+            "VALUES ('main.py','ghost','helper','utils.py','utils.py::helper','definite')"
+        )
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=1, limit=5),
+    )
+    assert result.stderr == "" and context is not None
+    assert "unattributed caller" in context
+    assert "utils.py" in context
+
+
+@pytest.mark.parametrize("count,degraded", [(32, False), (33, True)])
+def test_enrichment_anchor_limit_degrades_instead_of_truncating(production_index, count, degraded):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        # The shared fixture ships main.py::run; park it outside the read span
+        # so only the anchored names can overlap.
+        _symbol_at(connection, "main.py::run", 1, 1)
+        for index in range(count):
+            name = f"sym{index:02}"
+            _fixture_symbol(connection, f"main.py::{name}", args="(a)")
+            _symbol_at(connection, f"main.py::{name}", 10 + index, 10 + index)
+        _fixture_edges(connection, [("main.py::sym00", "utils.py::helper", "definite", None)])
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=10, limit=count),
+    )
+    assert result.stderr == "" and context is not None
+    if degraded:
+        assert "too many overlapping symbols" in context
+    else:
+        assert f"selected symbols={count}" in context
+
+
+@pytest.mark.parametrize("tool", ["Glob", "Grep", "Write", "Edit"])
+def test_enrichment_non_read_tools_ignore_declared_range(production_index, tool):
+    """A declared range on a non-Read tool must not change or break the body."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload(tool, project, project / "main.py", offset=1, limit="\\uD800"),
+    )
+    assert result.stderr == "", result.stderr
+    # Whatever the tool carries, the process stays healthy and no range notice
+    # is invented for a tool that never declared one.
+    assert "[Read range]" not in (context or "")
+    if context is not None:
+        assert "utils.py" in context
+
+
+@pytest.mark.parametrize("field,value", [
+    ("limit", "1e400"),
+    ("limit", "18446744073709551616"),
+    ("limit", None),
+    ("offset", None),
+    ("offset", 0),
+    ("offset", "2"),
+])
+def test_enrichment_unusable_range_values_still_serve_the_file_body(production_index, field, value):
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.commit()
+
+    # Raw JSON text, so `1e400` and over-long integers stay valid numbers
+    # instead of being rejected by the encoder.
+    other = "" if field == "limit" else '"limit":5,'
+    literal = "null" if value is None else (f'"{value}"' if isinstance(value, str) else str(value))
+    payload = (
+        '{"tool_name":"Read","tool_input":{"file_path":"main.py",'
+        + other
+        + f'"{field}":{literal}'
+        + '},"cwd":"'
+        + str(project).replace("\\", "\\\\")
+        + '"}'
+    )
+    result, context = _enrich(project, home, payload=payload)
+    assert result.stderr == "" and context is not None
+    assert "utils.py" in context
+    assert "[Read range]" in context
+
+
+def test_enrichment_range_metadata_share_the_character_budget(production_index):
+    """Long anchors, both directions and freshness stay inside 4000 characters."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _symbol_at(connection, "main.py::run", 1, 1)
+        for index in range(32):
+            name = f"{'长' * 40}{index:02}"
+            _fixture_symbol(connection, f"main.py::{name}", args="(a)")
+            _symbol_at(connection, f"main.py::{name}", 10 + index, 10 + index)
+            _fixture_edges(connection, [(f"main.py::{name}", f"v{index:02}.py::short", "definite", None)])
+        _fixture_edges(connection, [("remote.py::caller", "main.py::" + "长" * 40 + "00", "definite", None)])
+        connection.commit()
+
+    def respond(request):
+        return _job_list_response(request, [_job_response(project, "main.py", "running")])
+
+    with EnrichmentEndpoint(home, respond):
+        result, context = _enrich(
+            project, home,
+            payload=_hook_payload("Read", project, project / "main.py", offset=10, limit=32),
+        )
+    assert result.stderr == "" and context is not None
+    assert len(context) <= 4000
+    assert "selected symbols=32" in context
+    assert "status=running" in context
+    # A name is either shown whole or explicitly omitted, never cut in half.
+    assert "长" * 41 not in context
+    if "names not fully listed" not in context:
+        assert "长" * 40 in context
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_enrichment_survives_unresolved_calls(production_index, declared):
+    """Unresolved calls store a NULL callee; they must not fail the whole body."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        # Unresolved calls (builtins, stdlib, ambiguous attributes) look like this.
+        connection.execute(
+            "INSERT INTO edges(source_file,caller,callee,callee_file,callee_qualified,provenance) "
+            "VALUES ('main.py','run','print',NULL,NULL,'definite')"
+        )
+        connection.commit()
+    before = _index_rows(db_path)
+
+    payload = _hook_payload("Read", project, project / "main.py", **({"offset": 1, "limit": 5} if declared else {}))
+    result, context = _enrich(project, home, payload=payload)
+    assert result.stderr == "", result.stderr
+    assert context is not None, "unresolved calls must not blank the body"
+    assert "utils.py" in context and "helper" in context
+    # A NULL neighbor is not a relationship to display.
+    assert "print" not in _direction(context, "Calls into:")
+    assert _index_rows(db_path) == before
+
+
+def test_enrichment_declared_range_degrades_on_index_without_span_tables(production_index):
+    """An index predating symbol_occurrences still answers at file scope."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_edges(connection, [("main.py::run", "utils.py::helper", "definite", None)])
+        connection.execute("DROP TABLE symbol_occurrences")
+        connection.commit()
+
+    for payload in (
+        _hook_payload("Read", project, project / "main.py", offset=1, limit=5),
+        _hook_payload("Read", project, project / "main.py"),
+    ):
+        result, context = _enrich(project, home, payload=payload)
+        assert result.stderr == "", result.stderr
+        assert context is not None, "a narrower index must not blank the body"
+        assert "utils.py" in context
+
+
+def test_enrichment_never_exceeds_the_character_budget(production_index):
+    """Every emitted body stays within 4,000 scalars, notices included."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        for index in range(40):
+            name = f"{'n' * 120}{index:02}"
+            _fixture_symbol(connection, f"main.py::{name}", args="(" + "a," * 60 + "b)")
+            _symbol_at(connection, f"main.py::{name}", 10 + index, 10 + index)
+            _fixture_edges(connection, [
+                (f"main.py::{name}", f"{'v' * 90}{index:02}.py::callee", "definite", "v" * 300),
+                (f"r{'r' * 90}{index:02}.py::caller", f"main.py::{name}", "probable", "c" * 300),
+            ])
+        connection.commit()
+    _fixture_imports(db_path, [f"{'i' * 100}{index:03}.py" for index in range(30)])
+
+    def respond(request):
+        jobs = [
+            _job_response(project, f"{'pa' * 200}{index}.py", status, index + 1)
+            for index, status in enumerate(("pending", "running"))
+        ]
+        return _job_list_response(request, jobs)
+
+    with EnrichmentEndpoint(home, respond):
+        result, context = _enrich(
+            project, home,
+            payload=_hook_payload("Read", project, project / "main.py", offset=10, limit=40),
+        )
+    assert result.stderr == "", result.stderr
+    assert context is not None
+    # `_enrich` already asserts <= 4000; restate the bound where it is earned.
+    assert len(context) <= 4000
+
+
+def test_enrichment_budget_holds_when_every_direction_is_cut(production_index):
+    """Both directions truncating at once must not push notices past 4,000."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _symbol_at(connection, "main.py::run", 1, 1)
+        _fixture_symbol(connection, "main.py::focus", args="(a)")
+        _symbol_at(connection, "main.py::focus", 10, 20)
+        rows = []
+        for index in range(40):
+            # Long identifiers so every entry is char-truncated, not cap-truncated.
+            rows.append((f"longv{index:02}.py::{('x' * 400)}", "definite", "v" * 400))
+        _fixture_edges(connection, [
+            ("main.py::focus", callee, prov, via) for callee, prov, via in rows
+        ])
+        _fixture_edges(connection, [
+            (callee.split("::")[0].replace("longv", "callr") + f"::{('y' * 400)}",
+             "main.py::focus", "probable", "c" * 400)
+            for callee, _, _ in rows
+        ])
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=10, limit=11),
+    )
+    assert result.stderr == "", result.stderr
+    assert context is not None
+    assert len(context) <= 4000, len(context)
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_enrichment_any_conflict_in_the_file_degrades_to_file_scope(production_index, outside):
+    """A conflicted definition blocks narrowing even when it sits outside the span."""
+    project, home, db_path = production_index
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        _fixture_symbol(connection, "main.py::focus", args="(a)")
+        _fixture_symbol(connection, "main.py::elsewhere", args="(b)")
+        _symbol_at(connection, "main.py::run", 1, 1)
+        _symbol_at(connection, "main.py::focus", 10, 20)
+        # Keep the conflicting name clear of the 10..20 read window when asked.
+        start, stop = (60, 65) if outside else (10, 20)
+        _symbol_at(connection, "main.py::elsewhere", start, stop)
+        _occurrence(connection, "main.py::elsewhere", 0, start, stop, canonical=True)
+        _occurrence(connection, "main.py::elsewhere", 1, start + 1, stop)
+        _fixture_edges(connection, [("main.py::focus", "utils.py::helper", "definite", None)])
+        connection.commit()
+
+    result, context = _enrich(
+        project, home,
+        payload=_hook_payload("Read", project, project / "main.py", offset=10, limit=11),
+    )
+    assert result.stderr == "" and context is not None
+    assert "conflicting symbol definition" in context
+    assert "utils.py" in context
 
 
 def test_hook_timeout_distributions_are_recorded(tmp_path):

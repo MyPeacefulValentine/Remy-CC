@@ -739,6 +739,35 @@ Rust 单测 `complete_context_counts_unicode_at_budget_boundary`、`evidence_and
 
 资源对比保留前后源码和二进制身份，使用相同生产 DDL、2/201/1001 文件、高扇出及 500 条 imports 夹具，记录预热、样本数、中位数和最近秩 p95。端到端进程时间包含启动、配置和路径归一化，不只是 SQL 时间。不同并发负载下的测量不能当因果证据；既有超时/资源测试必须通过，影响目标的新增开销须审视。字符数量不证明 token 节省、模型质量或性能改善。
 
+**声明范围测量（2026-10-25）。** `62badbc` 与工作树的 release 构建，依赖集相同，生产 DDL，每格 2 次预热 + 20 次样本：
+
+| 夹具 | 文件/关系/imports | 文件模式 | 声明范围模式 |
+| :-- | :-- | --: | --: |
+| small | 2/32/0 | 9.05 ms | 9.42 ms |
+| mid_fanout | 201/1500/0 | 10.16 ms | 9.31 ms |
+| large | 1001/32/0 | 8.28 ms | 8.98 ms |
+| imports | 2/0/500 | 54.79 ms | 56.78 ms |
+| span_dense | 2/200/0 | 8.55 ms | 9.77 ms |
+| span_conflict | 2/200/0 | 9.06 ms | 9.15 ms |
+
+进程时间主要由启动开销（约 9 ms）决定，因此这些差值不能当作查询成本信号。在 2000 条边的夹具上直接测量语句可以分离：出向邻居查询从 373 µs（文件）降到 28 µs（范围），质量检查 26 µs、重叠查询 29 µs——约增加 55 µs，节省 345 µs。当范围选中的符号没有关系时，正文从 1565 字符降到 327 字符，进程时间基本不变。
+
+这些是合成夹具上的有限观测，不是生产画像。对比未覆盖缺少 `symbol_occurrences` 的索引、并发写入，以及远大于 1001 文件的项目。
+
+## 声明式 Read 范围契约
+
+`Read` 请求可声明 `offset`/`limit`。当两者都是可用的正安全整数时，正文收窄到索引跨度与 `[offset, offset+limit-1]` 重叠的符号；`offset` 仅在缺省时取 1，显式不可用时绝不改为 1。其余请求保持文件级概览。声明区段不是宿主实际读取的范围，本钩子在读取之前运行。
+
+- `test_enrichment_declared_range_selects_overlapping_symbols`、`test_enrichment_range_keeps_necessary_neighbor_past_the_file_cap`、`test_enrichment_range_evidence_does_not_borrow_unselected_edges`：选择先于展示上限，provenance 与 `via` 只来自被选中符号自己的边。
+- `test_enrichment_degrades_to_file_scope`、`test_enrichment_any_conflict_in_the_file_degrades_to_file_scope`、`test_enrichment_anchor_limit_degrades_instead_of_truncating`、`test_enrichment_unattributed_caller_degrades_to_file_scope`：未知跨度、文件内任意冲突定义（包括位于读取窗口之外的）、caller 无法归属、无重叠及超过 32 个名称都整体降级并说明原因，不冒充截断后的完整选择。冲突检查先于名称选择执行，与计划一致。
+- `test_enrichment_declared_range_degrades_on_index_without_span_tables`：缺少 `symbol_occurrences` 的旧索引降级为文件级而非失败。这是对"SQL 错误作为诊断传播"的有意偏离：缺表属于索引能力缺口而非缺陷，返回空会破坏"声明范围只收窄"这一更强承诺。
+- `test_enrichment_range_with_no_selected_neighbors_keeps_its_scope`、`test_enrichment_imports_fallback_still_answers_raw_file_relations`、`test_enrichment_range_keeps_remote_consumers`：空选中邻域保留自身说明，imports 回退仍只留给原始关系为空的文件，目标文件之外的消费者保留。
+- `test_enrichment_range_metadata_share_the_character_budget`、`test_enrichment_unusable_range_values_still_serve_the_file_body`、`test_enrichment_non_read_tools_ignore_declared_range`：范围元数据在同一 4,000 字符预算内竞争，任何工具上的不可用声明都不会把有效请求变成解析失败。
+
+Rust 侧验收输入边界：`range_fields_keep_their_acceptance_surface`、`unusable_numbers_degrade_instead_of_failing_the_request`、`known_fields_keep_their_former_rejections`、`old_object_and_sequence_forms_are_preserved`、`ignored_values_keep_their_former_escape_tolerance`、`short_reads_and_buffers_do_not_change_classification`、`span_summary_fits_its_budget_and_never_truncates_a_name`。请求解码位于 `src/hook_client/input.rs`，通过观察交给 `serde_json` 的字节、由 `IgnoredAny` 消费值来分类两个范围字段。
+
+**依赖耦合。** 该分类依赖锁定版本 `serde_json` 1.0.151 的两项实现性质：对象字段在消费冒号后才调用其 `DeserializeSeed`，读取器保留一个前瞻字节。二者不是公开 trait 保证。升级 `serde`/`serde_json` 时必须重跑上文的范围输入验收与短读/缓冲矩阵；编译通过不能证明窗口仍看到值的首字节。
+
 ## query_dependencies 专项套（Rust 单实现）
 
 `tests/test_mcp_dependencies.py` 是 `query_dependencies` MCP tool 的验收面。

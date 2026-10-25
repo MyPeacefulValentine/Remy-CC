@@ -10,11 +10,14 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::protocol::{Request, Response, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use crate::state::{Job, JobPriority, JobStatus, STATE_SCHEMA_VERSION};
+
+mod input;
+
+use input::{Field, Request as HookInput};
 
 // Windows scheduler-quantum floor (15.625 ms): connect needs >= 2 quanta.
 // Read covers one round-trip plus the submit transaction's fsyncs
@@ -32,24 +35,6 @@ const SOURCE_EXTENSIONS: &[&str] = &[
 pub enum HookKind {
     Dirty,
     Enrich,
-}
-
-#[derive(Debug, Default, Deserialize, Serialize)]
-struct ToolInput {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    file_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    path: Option<String>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct HookInput {
-    #[serde(default)]
-    tool_name: String,
-    #[serde(default)]
-    tool_input: ToolInput,
-    #[serde(default = "default_cwd")]
-    cwd: String,
 }
 
 #[derive(Debug)]
@@ -96,7 +81,7 @@ struct IpcConnection {
 }
 
 pub fn run(kind: HookKind) -> ExitCode {
-    let input = match serde_json::from_reader::<_, HookInput>(io::stdin().lock()) {
+    let input = match input::decode_reader(io::stdin().lock()) {
         Ok(input) => input,
         Err(_) => return ExitCode::SUCCESS,
     };
@@ -118,13 +103,6 @@ pub fn run(kind: HookKind) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn default_cwd() -> String {
-    env::current_dir()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
-}
-
 fn is_relevant(kind: HookKind, input: &HookInput) -> bool {
     match kind {
         HookKind::Dirty => matches!(input.tool_name.as_str(), "Edit" | "Write"),
@@ -134,12 +112,8 @@ fn is_relevant(kind: HookKind, input: &HookInput) -> bool {
 
 fn requested_path(kind: HookKind, input: &HookInput) -> Option<&str> {
     match kind {
-        HookKind::Dirty => input.tool_input.file_path.as_deref(),
-        HookKind::Enrich => input
-            .tool_input
-            .file_path
-            .as_deref()
-            .or(input.tool_input.path.as_deref()),
+        HookKind::Dirty => input.file_path.as_deref(),
+        HookKind::Enrich => input.file_path.as_deref().or(input.path.as_deref()),
     }
 }
 
@@ -159,7 +133,7 @@ fn run_daemon_path(kind: HookKind, input: &HookInput) -> Result<Option<Value>, C
             ipc.submit(&root, &config.db_path, &file_path, JobPriority::Background)?;
             Ok(None)
         }
-        HookKind::Enrich => run_enrichment(&root, &file_path, &config),
+        HookKind::Enrich => run_enrichment(&root, &file_path, &input, &config),
     }
 }
 
@@ -503,6 +477,7 @@ impl IpcConnection {
 fn run_enrichment(
     root: &Path,
     target: &str,
+    input: &HookInput,
     config: &HookConfig,
 ) -> Result<Option<Value>, ClientError> {
     let db = open_logic_db(&config.db_path)?;
@@ -529,10 +504,51 @@ fn run_enrichment(
 
     let enrichment = db
         .as_ref()
-        .map(|connection| build_enrichment(connection, target, config))
+        .map(|connection| build_enrichment(connection, target, config, declared_range(input)))
         .transpose()?
         .flatten();
     build_hook_output(enrichment, freshness)
+}
+
+/// Requested Read span that needs a decision.
+///
+/// `None` covers every request that keeps the file-level overview without
+/// saying anything: non-Read tools, and a Read with no declared `limit`. Only a
+/// declaration the tool actually made but that cannot be used earns a notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeclaredRange {
+    /// A span was declared but is not a usable positive safe integer range.
+    Invalid,
+    /// A span was declared and can bound the symbol selection.
+    Span { start: u64, end: u64 },
+}
+
+/// Interprets the declared offset/limit pair without touching the database.
+///
+/// Only an explicit, valid `limit` enables selection: a missing offset starts
+/// at line 1, while an explicitly unusable offset does not silently become 1.
+/// A missing `limit` is an ordinary file read, not a degraded declaration.
+fn declared_range(input: &HookInput) -> Option<DeclaredRange> {
+    if input.tool_name != "Read" {
+        return None;
+    }
+    let limit = match input.limit {
+        Field::Missing => return None,
+        Field::Invalid => return Some(DeclaredRange::Invalid),
+        Field::Valid(limit) => limit,
+    };
+    let start = match input.offset {
+        Field::Missing => 1,
+        Field::Invalid => return Some(DeclaredRange::Invalid),
+        Field::Valid(start) => start,
+    };
+    match start
+        .checked_add(limit - 1)
+        .filter(|end| *end <= input::MAX_SAFE_INTEGER)
+    {
+        Some(end) => Some(DeclaredRange::Span { start, end }),
+        None => Some(DeclaredRange::Invalid),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -641,15 +657,28 @@ const CONTEXT_OPEN: &str = "<logic_context>\n";
 const CONTEXT_CLOSE: &str = "\n</logic_context>";
 const CONTEXT_SCOPE: &str =
     "Scope: file-level indexed relationships; index evidence is not source/runtime verification.";
+const CONTEXT_SCOPE_SPAN: &str =
+    "Scope: selected-symbol indexed relationships; index evidence is not source/runtime verification.";
 
 struct Enrichment {
     header: String,
+    selection: SelectionNote,
     directions: Vec<EnrichmentDirection>,
+}
+
+/// How the displayed neighbors were selected, and why.
+enum SelectionNote {
+    /// File-level overview without any declared span.
+    FileScope,
+    /// A span was declared but selection fell back to the whole file.
+    Degraded(&'static str),
+    /// Names overlapping the declared span, of which `total` were accepted.
+    Span { names: Vec<String>, total: usize },
 }
 
 struct EnrichmentDirection {
     label: &'static str,
-    scope: &'static str,
+    scope: String,
     entries: Vec<EnrichmentEntry>,
     cap_truncated: bool,
     // 导入列表按既有回退契约完整读取，仅限制展示。
@@ -669,11 +698,101 @@ enum Direction {
     Incoming,
 }
 
+/// Wide the relation queries look: the whole file, or only the selected names.
+#[derive(Clone, Copy)]
+enum RelationScope<'a> {
+    /// The whole target file.
+    File { target: &'a str },
+    /// The accepted symbol names and the file they belong to.
+    Span {
+        target: &'a str,
+        names: &'a [String],
+    },
+}
+
+/// SQL predicate plus its bound parameters for one direction.
+///
+/// The neighbor query, the provenance query and the `via` query all take their
+/// filter from here, so a span-limited neighbor list can never borrow evidence
+/// that belongs to an unselected edge.
+struct RelationFilter {
+    neighbor: &'static str,
+    scope: &'static str,
+    condition: String,
+    params: Vec<String>,
+}
+
+impl RelationScope<'_> {
+    fn filter(self, direction: Direction) -> RelationFilter {
+        let neighbor = direction.neighbor();
+        match (self, direction) {
+            (Self::File { target }, _) => RelationFilter {
+                neighbor,
+                scope: "file-level",
+                condition: direction.file_condition().to_owned(),
+                params: vec![direction.file_param(target)],
+            },
+            (Self::Span { target, names }, Direction::Outgoing) => RelationFilter {
+                neighbor,
+                scope: "selected-symbol",
+                condition: format!(
+                    "source_file = ?1 AND callee_qualified IS NOT NULL AND caller IN ({})",
+                    placeholders(2, names.len())
+                ),
+                params: std::iter::once(target.to_owned())
+                    .chain(names.iter().cloned())
+                    .collect(),
+            },
+            (Self::Span { target, names }, Direction::Incoming) => RelationFilter {
+                neighbor,
+                scope: "selected-symbol",
+                condition: format!("callee_qualified IN ({})", placeholders(1, names.len())),
+                params: names
+                    .iter()
+                    .map(|name| format!("{target}::{name}"))
+                    .collect(),
+            },
+        }
+    }
+}
+
+/// `?start..?start+count-1`, the placeholders for a bound `IN` list.
+fn placeholders(start: usize, count: usize) -> String {
+    (start..start + count)
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// `?n` for a single bound value following `used` earlier parameters.
+fn next_placeholder(used: usize) -> String {
+    format!("?{}", used + 1)
+}
+
 impl Direction {
-    fn predicate(self) -> (&'static str, &'static str) {
+    fn neighbor(self) -> &'static str {
         match self {
-            Self::Outgoing => ("callee_qualified", "source_file = ?1"),
-            Self::Incoming => ("source_file || '::' || caller", "callee_qualified LIKE ?1"),
+            Self::Outgoing => "callee_qualified",
+            Self::Incoming => "source_file || '::' || caller",
+        }
+    }
+
+    /// File-level predicate; the bound value is `target` (or `target::%`).
+    ///
+    /// Unresolved calls store `callee_qualified` as NULL and are not neighbors,
+    /// so the outgoing predicate must exclude them or reading the column as
+    /// text fails the whole request.
+    fn file_condition(self) -> &'static str {
+        match self {
+            Self::Outgoing => "source_file = ?1 AND callee_qualified IS NOT NULL",
+            Self::Incoming => "callee_qualified LIKE ?1",
+        }
+    }
+
+    fn file_param(self, target: &str) -> String {
+        match self {
+            Self::Outgoing => target.to_owned(),
+            Self::Incoming => format!("{target}::%"),
         }
     }
 }
@@ -682,18 +801,126 @@ fn build_enrichment(
     connection: &Connection,
     target: &str,
     config: &HookConfig,
+    declared: Option<DeclaredRange>,
 ) -> Result<Option<Enrichment>, ClientError> {
     // 正文快照不跨作业协调；渲染和工具执行前释放，错误路径由事务析构释放。
     let snapshot = Transaction::new_unchecked(connection, TransactionBehavior::Deferred)?;
-    let enrichment = collect_enrichment(&snapshot, target, config)?;
+    let enrichment = collect_enrichment(&snapshot, target, config, declared)?;
     snapshot.rollback()?;
     Ok(enrichment)
+}
+
+/// Upper bound on overlapping symbol names accepted for one declared span.
+///
+/// This is an internal resource guard, not a measured optimum and not the
+/// neighbor display cap: exceeding it degrades the whole file rather than
+/// claiming a complete selection from a truncated anchor list.
+const SPAN_ANCHOR_LIMIT: usize = 32;
+
+/// Symbol names overlapping the declared span, or the reason selection is not
+/// trustworthy enough to replace the file-level overview.
+enum SpanSelection {
+    Names {
+        names: Vec<String>,
+        /// True when more names overlapped than the accepted list contains.
+        overflow: bool,
+    },
+    Degraded(&'static str),
+}
+
+fn span_selection(
+    connection: &Connection,
+    target: &str,
+    span: (u64, u64),
+) -> Result<SpanSelection, ClientError> {
+    // Selection is an enhancement over the file-level overview, so any reason
+    // it cannot be trusted — including a database that predates these tables —
+    // degrades the file instead of failing the whole request. That keeps the
+    // "declared range only narrows" promise reachable on older indexes.
+    match select_by_span(connection, target, span) {
+        Ok(selection) => Ok(selection),
+        Err(error) if is_missing_schema(&error) => {
+            Ok(SpanSelection::Degraded("index lacks span data"))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// A missing table or column means the index cannot answer span questions yet.
+fn is_missing_schema(error: &ClientError) -> bool {
+    error.kind == "sqlite" && error.detail.contains("no such table")
+}
+
+fn select_by_span(
+    connection: &Connection,
+    target: &str,
+    span: (u64, u64),
+) -> Result<SpanSelection, ClientError> {
+    // An unusable span anywhere in the file cannot be ruled out of the read,
+    // so it blocks selection for the whole file.
+    let bad_span: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM symbols WHERE file_path = ?1 AND (\
+                lineno IS NULL OR end_lineno IS NULL OR lineno < 1 OR end_lineno < lineno)) \
+             OR EXISTS (SELECT 1 FROM symbol_occurrences WHERE file_path = ?1 AND (\
+                lineno IS NULL OR end_lineno IS NULL OR lineno < 1 OR end_lineno < lineno))",
+        [target],
+        |row| row.get(0),
+    )?;
+    if bad_span {
+        return Ok(SpanSelection::Degraded("index span unknown"));
+    }
+    // Any conflicted definition in the file blocks narrowing: the plan asks for
+    // the conflict check before names are chosen, so a conflicted name outside
+    // the read window still makes the file-level answer the trustworthy one.
+    let conflicted: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM symbol_occurrences WHERE file_path = ?1)",
+        [target],
+        |row| row.get(0),
+    )?;
+    if conflicted {
+        return Ok(SpanSelection::Degraded("conflicting symbol definition"));
+    }
+    let (start, end) = (span.0 as i64, span.1 as i64);
+    let limit = (SPAN_ANCHOR_LIMIT + 1) as i64;
+    let mut statement = connection.prepare(
+        "SELECT name FROM (\
+             SELECT name FROM symbols WHERE file_path = ?1 \
+               AND lineno <= ?3 AND end_lineno >= ?2 \
+             UNION \
+             SELECT name FROM symbol_occurrences WHERE file_path = ?1 \
+               AND lineno <= ?3 AND end_lineno >= ?2) \
+         ORDER BY name COLLATE BINARY LIMIT ?4",
+    )?;
+    let names = statement
+        .query_map((target, start, end, limit), |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if names.is_empty() {
+        return Ok(SpanSelection::Degraded("no overlapping symbol"));
+    }
+    // An edge whose caller matches no symbol has no defensible owner inside
+    // the file, so the file-level relation set cannot be narrowed either.
+    let unattributed: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM edges e WHERE e.source_file = ?1 \
+             AND e.callee_qualified IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM symbols s \
+                   WHERE s.file_path = e.source_file AND s.name = e.caller))",
+        [target],
+        |row| row.get(0),
+    )?;
+    if unattributed {
+        return Ok(SpanSelection::Degraded("unattributed caller"));
+    }
+    let overflow = names.len() > SPAN_ANCHOR_LIMIT;
+    let mut names = names;
+    names.truncate(SPAN_ANCHOR_LIMIT);
+    Ok(SpanSelection::Names { names, overflow })
 }
 
 fn collect_enrichment(
     connection: &Connection,
     target: &str,
     config: &HookConfig,
+    declared: Option<DeclaredRange>,
 ) -> Result<Option<Enrichment>, ClientError> {
     let file_row: Option<(Option<String>, Option<String>)> = connection
         .query_row(
@@ -725,61 +952,84 @@ fn collect_enrichment(
         _ => format!("[Logic Context] {}", display_text(target)),
     };
 
-    let mut statement = connection.prepare(
-        "SELECT DISTINCT callee_qualified COLLATE BINARY FROM edges \
-         WHERE source_file = ?1 AND callee_qualified IS NOT NULL \
-         ORDER BY callee_qualified COLLATE BINARY LIMIT ?2",
-    )?;
-    let mut callees = statement
-        .query_map((target, (cap + 1) as i64), |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    let outgoing_truncated = callees.len() > cap;
-    callees.truncate(cap);
+    // Selection happens before the cap so a necessary symbol cannot be pushed
+    // out by unrelated, alphabetically earlier neighbors.
+    let note = match declared {
+        None => SelectionNote::FileScope,
+        Some(DeclaredRange::Invalid) => SelectionNote::Degraded("declared range unusable"),
+        Some(DeclaredRange::Span { start, end }) => {
+            match span_selection(connection, target, (start, end))? {
+                SpanSelection::Degraded(reason) => SelectionNote::Degraded(reason),
+                SpanSelection::Names { overflow: true, .. } => {
+                    SelectionNote::Degraded("too many overlapping symbols")
+                }
+                SpanSelection::Names {
+                    names,
+                    overflow: false,
+                } => {
+                    if names.is_empty() {
+                        SelectionNote::Degraded("no overlapping symbol")
+                    } else {
+                        SelectionNote::Span {
+                            total: names.len(),
+                            names,
+                        }
+                    }
+                }
+            }
+        }
+    };
 
-    let pattern = format!("{target}::%");
-    let mut statement = connection.prepare(
-        "SELECT DISTINCT (source_file || '::' || caller) COLLATE BINARY FROM edges \
-         WHERE callee_qualified LIKE ?1 \
-         ORDER BY (source_file || '::' || caller) COLLATE BINARY LIMIT ?2",
+    // The import fallback answers to the raw file-level relations, never to
+    // what span selection happened to leave behind.
+    let file_has_relations: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM edges WHERE source_file = ?1 AND callee_qualified IS NOT NULL) \
+             OR EXISTS (SELECT 1 FROM edges WHERE callee_qualified LIKE ?2)",
+        (target, format!("{target}::%")),
+        |row| row.get(0),
     )?;
-    let mut callers = statement
-        .query_map((&pattern, (cap + 1) as i64), |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    let incoming_truncated = callers.len() > cap;
-    callers.truncate(cap);
 
-    let mut directions = vec![
-        EnrichmentDirection {
-            label: "Calls into:",
-            scope: "file-level outgoing",
+    let selected = match &note {
+        SelectionNote::Span { names, .. } => Some(names.as_slice()),
+        _ => None,
+    };
+    let scope = match selected {
+        Some(names) => RelationScope::Span { target, names },
+        None => RelationScope::File { target },
+    };
+
+    let mut directions = Vec::with_capacity(2);
+    for (direction, label) in [
+        (Direction::Outgoing, "Calls into:"),
+        (Direction::Incoming, "Called by:"),
+    ] {
+        let filter = scope.filter(direction);
+        let neighbors = collect_neighbors(connection, &filter, cap)?;
+        let mut direction_scope = filter.scope.to_owned();
+        direction_scope.push(' ');
+        direction_scope.push_str(match direction {
+            Direction::Outgoing => "outgoing",
+            Direction::Incoming => "incoming",
+        });
+        directions.push(EnrichmentDirection {
+            label,
+            scope: direction_scope,
             entries: collect_entries(
                 connection,
-                target,
-                &callees,
-                Direction::Outgoing,
+                &filter,
+                &neighbors.names,
                 detail,
                 config.sig_max,
             )?,
-            cap_truncated: outgoing_truncated,
+            cap_truncated: neighbors.truncated,
             omitted_imports: None,
-        },
-        EnrichmentDirection {
-            label: "Called by:",
-            scope: "file-level incoming",
-            entries: collect_entries(
-                connection,
-                &pattern,
-                &callers,
-                Direction::Incoming,
-                detail,
-                config.sig_max,
-            )?,
-            cap_truncated: incoming_truncated,
-            omitted_imports: None,
-        },
-    ];
-    // 只有原始关系查询为空才回退imports，不能依据预算渲染结果判断。
-    if callees.is_empty() && callers.is_empty() {
+        });
+    }
+
+    // A declared span with no resolved neighborhood keeps its own explanation;
+    // only a file with no relations at all may fall back to imports. The span
+    // note stays even then, so the reader can tell both facts apart.
+    if !file_has_relations {
         let imports = imports_json
             .as_deref()
             .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
@@ -790,7 +1040,7 @@ fn collect_enrichment(
         let omitted = imports.len().saturating_sub(cap);
         directions.push(EnrichmentDirection {
             label: "Imports:",
-            scope: "file-level import fallback",
+            scope: "file-level import fallback".to_owned(),
             entries: imports
                 .into_iter()
                 .take(cap)
@@ -805,27 +1055,63 @@ fn collect_enrichment(
             omitted_imports: Some(omitted),
         });
     }
-    Ok(Some(Enrichment { header, directions }))
+    Ok(Some(Enrichment {
+        header,
+        selection: note,
+        directions,
+    }))
+}
+
+struct Neighbors {
+    names: Vec<String>,
+    truncated: bool,
+}
+
+fn collect_neighbors(
+    connection: &Connection,
+    filter: &RelationFilter,
+    cap: usize,
+) -> Result<Neighbors, ClientError> {
+    let limit_placeholder = next_placeholder(filter.params.len());
+    let mut statement = connection.prepare(&format!(
+        "SELECT DISTINCT {} COLLATE BINARY FROM edges \
+         WHERE {} ORDER BY {} COLLATE BINARY LIMIT {limit_placeholder}",
+        filter.neighbor, filter.condition, filter.neighbor
+    ))?;
+    let mut parameters = filter.params.clone();
+    parameters.push((cap + 1).to_string());
+    let mut names = statement
+        .query_map(rusqlite::params_from_iter(parameters.iter()), |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let truncated = names.len() > cap;
+    names.truncate(cap);
+    Ok(Neighbors { names, truncated })
 }
 
 fn collect_entries(
     connection: &Connection,
-    target: &str,
+    filter: &RelationFilter,
     qualified_names: &[String],
-    direction: Direction,
     detail: DetailLevel,
     sig_max: usize,
 ) -> Result<Vec<EnrichmentEntry>, ClientError> {
     if qualified_names.is_empty() {
         return Ok(Vec::new());
     }
-    let (neighbor, scope) = direction.predicate();
-    let placeholders = (2..qualified_names.len() + 2)
-        .map(|index| format!("?{index}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let selection = format!("({scope}) AND ({neighbor}) IN ({placeholders})");
-    let parameters: Vec<_> = std::iter::once(target.to_owned())
+    let neighbor = filter.neighbor;
+    // The neighbor list narrows the same relation the filter already selected,
+    // so categories and `via` come only from edges the span actually owns.
+    let placeholders = placeholders(filter.params.len() + 1, qualified_names.len());
+    let selection = format!(
+        "({}) AND ({neighbor}) IN ({placeholders})",
+        filter.condition
+    );
+    let parameters: Vec<_> = filter
+        .params
+        .iter()
+        .cloned()
         .chain(qualified_names.iter().cloned())
         .collect();
     // 每个候选最多六类证据；批量选择避免对高扇出文件逐邻居重复扫描。
@@ -1115,6 +1401,53 @@ fn lines_cost(lines: &[String]) -> usize {
     lines.iter().map(|line| line.chars().count() + 1).sum()
 }
 
+/// Shortest form of the span line: prefix, symbol count and omission marker.
+fn selection_minimum(names: &[String], total: usize) -> String {
+    if names.is_empty() {
+        return format!("[Read range] selected symbols={total} names=none");
+    }
+    let prefix = format!("[Read range] selected symbols={total} names=");
+    format!("{prefix} (names not fully listed)")
+}
+
+/// Selected-symbol summary line, kept complete within `budget` characters.
+///
+/// Display omission never narrows the anchors the relation queries were run
+/// with, so a truncated name list is only a rendering fact.
+fn span_line(names: &[String], total: usize, budget: usize) -> Option<String> {
+    let prefix = format!("[Read range] selected symbols={total} names=");
+    let omission = " (names not fully listed)";
+    if prefix.chars().count() + omission.chars().count() > budget {
+        return None;
+    }
+    if names.is_empty() {
+        return Some(format!("{prefix}none"));
+    }
+    let mut displayed: Vec<String> = Vec::new();
+    for name in names {
+        let mut candidate = displayed.clone();
+        candidate.push(display_text(name));
+        let mark = if candidate.len() < names.len() {
+            omission
+        } else {
+            ""
+        };
+        if format!("{prefix}{}{mark}", candidate.join(","))
+            .chars()
+            .count()
+            <= budget
+        {
+            displayed = candidate;
+        }
+    }
+    let mark = if displayed.len() < names.len() {
+        omission
+    } else {
+        ""
+    };
+    Some(format!("{prefix}{}{mark}", displayed.join(",")))
+}
+
 fn build_hook_output(
     enrichment: Option<Enrichment>,
     mut freshness: BTreeMap<&'static str, Vec<String>>,
@@ -1152,16 +1485,42 @@ fn build_hook_output(
         .collect();
     let mut body_lines = Vec::new();
     let mut notes = Vec::new();
+    let mut selection_line = None;
     if let Some(body) = &enrichment {
+        // Reserve the worst-case note: whether the character-budget suffix is
+        // appended is only known after rendering, so assuming it keeps the
+        // total inside `capacity` instead of overshooting when truncation hits.
         notes = body
             .directions
             .iter()
-            .map(|direction| direction.note(!direction.entries.is_empty()))
+            .map(|direction| direction.note(true))
             .collect();
+        // A declared span always says how it was applied or why it was not;
+        // an undeclared request keeps the unchanged file-level overview.
+        // Reserve a minimal sentence here and let the shared budget widen it.
+        selection_line = match &body.selection {
+            SelectionNote::FileScope => None,
+            SelectionNote::Degraded(reason) => Some(format!("[Read range] {reason}")),
+            SelectionNote::Span { names, total } => span_line(
+                names,
+                *total,
+                selection_minimum(names, *total).chars().count(),
+            ),
+        };
+        // The scope sentence must agree with how the neighbors were selected;
+        // a selected-symbol body labelled "file-level" contradicts its own
+        // direction notes.
+        let scope_line = match body.selection {
+            SelectionNote::Span { .. } => CONTEXT_SCOPE_SPAN,
+            _ => CONTEXT_SCOPE,
+        };
         let fixed = lines_cost(&lines)
             + lines_cost(&status_lines)
             + lines_cost(&notes)
-            + CONTEXT_SCOPE.chars().count()
+            + selection_line
+                .as_deref()
+                .map_or(0, |line| line.chars().count() + 1)
+            + scope_line.chars().count()
             + 1;
         let header = if body.header.chars().count() + 1 <= capacity.saturating_sub(fixed) {
             body.header.clone()
@@ -1169,12 +1528,15 @@ fn build_hook_output(
             "[Logic Context] current tool-request file (title not fully listed)".to_owned()
         };
         body_lines.push(header);
-        body_lines.push(CONTEXT_SCOPE.to_owned());
+        body_lines.push(scope_line.to_owned());
     }
     let reserved = lines_cost(&lines)
         + lines_cost(&status_lines)
         + lines_cost(&body_lines)
-        + lines_cost(&notes);
+        + lines_cost(&notes)
+        + selection_line
+            .as_deref()
+            .map_or(0, |line| line.chars().count() + 1);
     let mut remaining = capacity.saturating_sub(reserved);
     // 先预留状态、数量和方向说明；每个状态最多展示三个完整路径。
     if !statuses.is_empty() {
@@ -1187,12 +1549,30 @@ fn build_hook_output(
             lines_cost(&lines)
                 + lines_cost(&status_lines)
                 + lines_cost(&body_lines)
-                + lines_cost(&notes),
+                + lines_cost(&notes)
+                + selection_line
+                    .as_deref()
+                    .map_or(0, |line| line.chars().count() + 1),
         );
     }
     lines.extend(status_lines);
     lines.extend(body_lines);
     if let Some(body) = enrichment {
+        // Widen the span summary from its reserved minimum before the relation
+        // entries compete for what is left.
+        if let (Some(line), SelectionNote::Span { names, total }) =
+            (selection_line.as_mut(), &body.selection)
+        {
+            if let Some(grown) = span_line(names, *total, remaining.saturating_sub(1)) {
+                let before = line.chars().count() + 1;
+                let after = grown.chars().count() + 1;
+                // Only widen: the reservation already accounted for `before`.
+                if after > before {
+                    remaining = remaining.saturating_sub(after - before);
+                    *line = grown;
+                }
+            }
+        }
         let active = body
             .directions
             .iter()
@@ -1224,6 +1604,17 @@ fn build_hook_output(
         for (direction, entries) in body.directions.iter().zip(rendered) {
             lines.push(direction.note(entries.len() < direction.entries.len()));
             lines.extend(entries);
+        }
+    }
+    // The span summary belongs with the body it describes, regardless of
+    // whether any direction had entries to render.
+    if let Some(line) = selection_line {
+        match lines
+            .iter()
+            .position(|existing| existing.starts_with("[Logic Context]"))
+        {
+            Some(index) => lines.insert(index + 1, line),
+            None => lines.push(line),
         }
     }
     let context = format!("{CONTEXT_OPEN}{}{CONTEXT_CLOSE}", lines.join("\n"));
@@ -1262,13 +1653,270 @@ mod tests {
 
     #[test]
     fn typed_input_ignores_write_content() {
-        let input: HookInput = serde_json::from_str(
-            r#"{"tool_name":"Write","tool_input":{"file_path":"a.py","content":"large"},"cwd":"repo"}"#,
+        // Exercises the production reader entry, not a derived fixture type.
+        let input = input::decode_reader(
+            r#"{"tool_name":"Write","tool_input":{"file_path":"a.py","content":"large"},"cwd":"repo"}"#
+                .as_bytes(),
         )
         .unwrap();
-        let encoded = serde_json::to_string(&input).unwrap();
-        assert!(!encoded.contains("large"));
-        assert!(encoded.contains("a.py"));
+        assert_eq!(input.tool_name, "Write");
+        assert_eq!(input.file_path.as_deref(), Some("a.py"));
+        assert_eq!(input.cwd, "repo");
+        assert_eq!(input.offset, Field::Missing);
+        assert_eq!(input.limit, Field::Missing);
+    }
+
+    fn decode(payload: &str) -> Result<HookInput, serde_json::Error> {
+        input::decode_reader(payload.as_bytes())
+    }
+
+    #[test]
+    fn range_fields_keep_their_acceptance_surface() {
+        let declared =
+            decode(r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","limit":3}}"#).unwrap();
+        assert_eq!(declared.limit, Field::Valid(3));
+        assert_eq!(declared.offset, Field::Missing);
+        assert_eq!(
+            declared_range(&declared),
+            Some(DeclaredRange::Span { start: 1, end: 3 })
+        );
+
+        let offset = decode(
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":2,"limit":3}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            declared_range(&offset),
+            Some(DeclaredRange::Span { start: 2, end: 4 })
+        );
+
+        // A missing limit is a plain file read, not an explained degradation.
+        let absent = decode(r#"{"tool_name":"Read","tool_input":{"file_path":"a.py"}}"#).unwrap();
+        assert_eq!(declared_range(&absent), None);
+
+        // An explicit but unusable offset must not silently become 1.
+        for payload in [
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":null,"limit":3}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":0,"limit":3}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":-1,"limit":3}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":true,"limit":3}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":"2","limit":3}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":1.0,"limit":3}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":1e0,"limit":3}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":[1],"limit":3}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":1,"offset":2,"limit":3}}"#,
+        ] {
+            let decoded = decode(payload).unwrap();
+            assert_eq!(
+                declared_range(&decoded),
+                Some(DeclaredRange::Invalid),
+                "{payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn unusable_numbers_degrade_instead_of_failing_the_request() {
+        // 1e400 and over-long integers are valid JSON; today's derive path
+        // rejects them outright, and the new path must only lose the range.
+        for payload in [
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","limit":1e400}}"#,
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","limit":18446744073709551616}}"#,
+        ] {
+            let decoded = decode(payload).unwrap();
+            assert_eq!(decoded.file_path.as_deref(), Some("a.py"));
+            assert_eq!(decoded.limit, Field::Invalid);
+        }
+
+        // A repeat after a valid value is unusable, but later fields still load.
+        let repeated =
+            decode(r#"{"tool_name":"Read","tool_input":{"limit":1,"limit":2,"file_path":"a.py"}}"#)
+                .unwrap();
+        assert_eq!(repeated.limit, Field::Invalid);
+        assert_eq!(repeated.file_path.as_deref(), Some("a.py"));
+    }
+
+    #[test]
+    fn span_interval_stays_within_the_safe_integer_range() {
+        let max = input::MAX_SAFE_INTEGER;
+        let exact = decode(&format!(
+            r#"{{"tool_name":"Read","tool_input":{{"file_path":"a.py","offset":{max},"limit":1}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            declared_range(&exact),
+            Some(DeclaredRange::Span {
+                start: max,
+                end: max
+            })
+        );
+
+        let overflow = decode(&format!(
+            r#"{{"tool_name":"Read","tool_input":{{"file_path":"a.py","offset":{max},"limit":2}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(declared_range(&overflow), Some(DeclaredRange::Invalid));
+    }
+
+    #[test]
+    fn non_read_tools_keep_the_file_scope() {
+        // Non-Read tools never publish a range notice, whatever they carry.
+        for tool in ["Glob", "Grep", "Write", "Edit"] {
+            let decoded = decode(&format!(
+                r#"{{"tool_name":"{tool}","tool_input":{{"file_path":"a.py","limit":-1,"limit":0}}}}"#
+            ))
+            .unwrap();
+            assert_eq!(declared_range(&decoded), None, "{tool}");
+        }
+    }
+
+    #[test]
+    fn an_undeclared_read_stays_silent_but_a_bad_declaration_speaks() {
+        // A plain read adds no notice; only a declaration the tool made can
+        // degrade, and that degradation is reported.
+        let plain = decode(r#"{"tool_name":"Read","tool_input":{"file_path":"a.py"}}"#).unwrap();
+        assert_eq!(declared_range(&plain), None);
+
+        let offset_only =
+            decode(r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","offset":5}}"#).unwrap();
+        assert_eq!(declared_range(&offset_only), None);
+
+        let bad =
+            decode(r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","limit":0}}"#).unwrap();
+        assert_eq!(declared_range(&bad), Some(DeclaredRange::Invalid));
+    }
+
+    #[test]
+    fn known_fields_keep_their_former_rejections() {
+        for payload in [
+            r#"{"tool_input":{"file_path":null,"file_path":"a.py"}}"#,
+            r#"{"tool_input":{"path":null,"path":"a.py"}}"#,
+            r#"{"tool_name":"Read","tool_name":"Write"}"#,
+            r#"{"tool_input":{},"tool_input":{}}"#,
+            r#"{"cwd":"repo","cwd":"repo"}"#,
+            r#"{"tool_input":{"file_path":1}}"#,
+        ] {
+            assert!(decode(payload).is_err(), "{payload}");
+        }
+        // Trailing content and truncation still fail the whole request.
+        for payload in [
+            r#"{"tool_name":"Read"}{}"#,
+            r#"{"tool_name":"Read","tool_input":{}"#,
+        ] {
+            assert!(decode(payload).is_err(), "{payload}");
+        }
+    }
+
+    #[test]
+    fn old_object_and_sequence_forms_are_preserved() {
+        let sequence = decode(r#"["Read",["a.py",null],"repo"]"#).unwrap();
+        assert_eq!(sequence.tool_name, "Read");
+        assert_eq!(sequence.file_path.as_deref(), Some("a.py"));
+        assert_eq!(sequence.cwd, "repo");
+        assert_eq!(sequence.limit, Field::Missing);
+
+        let partial = decode(r#"["Read"]"#).unwrap();
+        assert_eq!(partial.file_path, None);
+        assert_eq!(partial.cwd, current_dir_text());
+
+        assert!(decode(r#"["Read",[],"repo",1]"#).is_err());
+        assert!(decode(r#"["Read",["a.py",null,1],"repo"]"#).is_err());
+    }
+
+    fn current_dir_text() -> String {
+        std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn ignored_values_keep_their_former_escape_tolerance() {
+        // Unpaired surrogates inside an ignored value were always consumed;
+        // only the real string-decode path rejects them.
+        let ignored = decode(
+            r#"{"tool_name":"Read","tool_input":{"file_path":"a.py","limit":"\uDEAD","unknown":{"\uD800":1}}}"#,
+        )
+        .unwrap();
+        assert_eq!(ignored.limit, Field::Invalid);
+
+        assert!(decode(r#"{"tool_input":{"file_path":"\uDEAD"}}"#).is_err());
+        assert!(decode(r#"{"tool_input":{"file_path":"a.py","limit":"\q"}}"#).is_err());
+    }
+
+    #[test]
+    fn short_reads_and_buffers_do_not_change_classification() {
+        struct Short<'a> {
+            bytes: &'a [u8],
+            position: usize,
+            chunk: usize,
+        }
+        impl std::io::Read for Short<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                let count = buffer
+                    .len()
+                    .min(self.chunk)
+                    .min(self.bytes.len() - self.position);
+                buffer[..count].copy_from_slice(&self.bytes[self.position..self.position + count]);
+                self.position += count;
+                Ok(count)
+            }
+        }
+        let payload = r#"{"tool_name":"Read","tool_input":{"offset":2,"limit":3,"file_path":"a.py"},"cwd":"repo"}"#;
+        for chunk in [1, 2, 3, 7, usize::MAX] {
+            let decoded = input::decode_reader(Short {
+                bytes: payload.as_bytes(),
+                position: 0,
+                chunk,
+            })
+            .unwrap();
+            assert_eq!(decoded.offset, Field::Valid(2), "chunk {chunk}");
+            assert_eq!(decoded.limit, Field::Valid(3), "chunk {chunk}");
+            assert_eq!(
+                declared_range(&decoded),
+                Some(DeclaredRange::Span { start: 2, end: 4 })
+            );
+        }
+
+        // A read error closes the window and leaves no state behind.
+        struct Fail(&'static [u8], bool);
+        impl std::io::Read for Fail {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if self.1 {
+                    return Err(std::io::Error::new(std::io::ErrorKind::Other, "boom"));
+                }
+                let count = buffer.len().min(self.0.len());
+                buffer[..count].copy_from_slice(&self.0[..count]);
+                self.1 = true;
+                Ok(count)
+            }
+        }
+        assert!(input::decode_reader(Fail(payload.as_bytes(), false)).is_err());
+        assert!(input::decode_reader(payload.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn span_summary_fits_its_budget_and_never_truncates_a_name() {
+        let names: Vec<String> = (0..32)
+            .map(|index| format!("{}name{index:02}", "长".repeat(60)))
+            .collect();
+        let full = span_line(&names, names.len(), usize::MAX).unwrap();
+        assert!(full.contains("selected symbols=32"));
+
+        let tight = selection_minimum(&names, names.len()).chars().count();
+        let minimal = span_line(&names, names.len(), tight).unwrap();
+        assert_eq!(minimal.chars().count(), tight);
+        for name in &names {
+            let escaped = display_text(name);
+            let shown = minimal.contains(&escaped);
+            let omitted = minimal.contains("names not fully listed");
+            assert!(shown || omitted, "a name was cut in half: {minimal}");
+        }
+
+        assert_eq!(
+            selection_minimum(&names[..3], 32).contains("names not fully listed"),
+            true
+        );
     }
 
     #[test]
@@ -1343,6 +1991,7 @@ mod tests {
         for size in [3_999, 4_000, 4_001] {
             let body = Enrichment {
                 header: "界".repeat(size - overhead),
+                selection: SelectionNote::FileScope,
                 directions: Vec::new(),
             };
             let output = build_hook_output(Some(body), BTreeMap::new())
@@ -1376,9 +2025,10 @@ mod tests {
         }
         let body = Enrichment {
             header: "[Logic Context] main.py".to_owned(),
+            selection: SelectionNote::FileScope,
             directions: vec![EnrichmentDirection {
                 label: "Calls into:",
-                scope: "file-level outgoing",
+                scope: "file-level outgoing".to_owned(),
                 entries: vec![EnrichmentEntry {
                     text: "utils.py::helper".to_owned(),
                     evidence: vec!["definite", "inferred", "missing", "unknown"],
@@ -1419,13 +2069,94 @@ mod tests {
             connection
                 .execute("UPDATE edges SET via=?1", [via.as_str()])
                 .unwrap();
-            let body = build_enrichment(&connection, "main.py", &config)
+            let body = build_enrichment(&connection, "main.py", &config, None)
                 .unwrap()
                 .unwrap();
             let entry = &body.directions[0].entries[0];
             assert!(entry.via.is_empty());
             assert!(entry.via_truncated);
         }
+    }
+
+    #[test]
+    fn body_snapshot_pins_span_selection_and_releases_on_error() {
+        // Span selection reads spans, occurrences and edges; all of them must
+        // come from the same snapshot, and the transaction must still be
+        // released on every exit path.
+        use std::sync::{Arc, Barrier};
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("logic_index.db");
+        let writer = Connection::open(&db_path).unwrap();
+        writer.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+        seed_body(&writer);
+        writer
+            .execute_batch(
+                // `run` backs the existing edge's caller so the unattributed
+                // check does not pre-empt span selection.
+                "INSERT INTO symbols(file_path,name,type,args,lineno,end_lineno) \
+                 VALUES ('main.py','run','function','()',1,5); \
+                 INSERT INTO symbols(file_path,name,type,args,lineno,end_lineno) \
+                 VALUES ('main.py','focus','function','(original)',20,30);",
+            )
+            .unwrap();
+        drop(writer);
+        let reader =
+            Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let config = fixture_config(db_path.clone());
+        let declared = Some(DeclaredRange::Span { start: 20, end: 30 });
+        let snapshot = Transaction::new_unchecked(&reader, TransactionBehavior::Deferred).unwrap();
+        // Touch the snapshot before the writer commits; a Deferred transaction
+        // only pins its read view once it actually reads.
+        let _: i64 = snapshot
+            .query_row("SELECT COUNT(*) FROM symbols", [], |row| row.get(0))
+            .unwrap();
+        let gate = Arc::new(Barrier::new(2));
+        let writer_gate = gate.clone();
+        let thread = std::thread::spawn(move || {
+            let connection = Connection::open(db_path).unwrap();
+            writer_gate.wait();
+            // Move the span out of the read window and rename the neighbor.
+            connection
+                .execute_batch(
+                    "BEGIN; UPDATE symbols SET lineno=90, end_lineno=99 WHERE name='focus'; \
+                     UPDATE symbols SET args='(updated)'; COMMIT;",
+                )
+                .unwrap();
+        });
+        gate.wait();
+        thread.join().unwrap();
+        let old = collect_enrichment(&snapshot, "main.py", &config, declared).unwrap();
+        let output = build_hook_output(old, BTreeMap::new()).unwrap().unwrap();
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(context.contains("selected symbols=1"), "{context}");
+        // The pre-commit span still selects `focus`; the writer's move to
+        // lines 90-99 has not been observed by this snapshot.
+        assert!(context.contains("names=focus"), "{context}");
+        snapshot.rollback().unwrap();
+        // The next call sees the committed move, so the span no longer matches.
+        let new = build_enrichment(&reader, "main.py", &config, declared).unwrap();
+        let output = build_hook_output(new, BTreeMap::new()).unwrap().unwrap();
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(!context.contains("selected symbols=1"), "{context}");
+        assert!(reader.is_autocommit());
+        // Dropping the span tables degrades rather than failing, and the
+        // transaction is still released.
+        let writer = Connection::open(&reader.path().unwrap()).unwrap();
+        writer
+            .execute_batch("ALTER TABLE symbol_occurrences RENAME TO moved_occurrences;")
+            .unwrap();
+        let degraded = build_enrichment(&reader, "main.py", &config, declared)
+            .unwrap()
+            .expect("file still answers at file scope");
+        assert!(matches!(
+            degraded.selection,
+            SelectionNote::Degraded("index lacks span data")
+        ));
+        assert!(reader.is_autocommit());
     }
 
     #[test]
@@ -1462,7 +2193,7 @@ mod tests {
         });
         gate.wait();
         thread.join().unwrap();
-        let old = collect_enrichment(&snapshot, "main.py", &config).unwrap();
+        let old = collect_enrichment(&snapshot, "main.py", &config, None).unwrap();
         let output = build_hook_output(old, BTreeMap::new()).unwrap().unwrap();
         let context = output["hookSpecificOutput"]["additionalContext"]
             .as_str()
@@ -1471,7 +2202,7 @@ mod tests {
         assert!(context.contains("evidence=definite"));
         assert!(!context.contains("Updated") && !context.contains("inferred"));
         snapshot.rollback().unwrap();
-        let new = build_enrichment(&reader, "main.py", &config).unwrap();
+        let new = build_enrichment(&reader, "main.py", &config, None).unwrap();
         let output = build_hook_output(new, BTreeMap::new()).unwrap().unwrap();
         let context = output["hookSpecificOutput"]["additionalContext"]
             .as_str()
@@ -1490,18 +2221,18 @@ mod tests {
         let reader =
             Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let config = fixture_config(db_path);
-        assert!(build_enrichment(&reader, "main.py", &config)
+        assert!(build_enrichment(&reader, "main.py", &config, None)
             .unwrap()
             .is_some());
         assert!(reader.is_autocommit());
-        assert!(build_enrichment(&reader, "absent.py", &config)
+        assert!(build_enrichment(&reader, "absent.py", &config, None)
             .unwrap()
             .is_none());
         assert!(reader.is_autocommit());
         writer
             .execute_batch("ALTER TABLE edges RENAME COLUMN provenance TO absent_provenance;")
             .unwrap();
-        assert!(build_enrichment(&reader, "main.py", &config).is_err());
+        assert!(build_enrichment(&reader, "main.py", &config, None).is_err());
         assert!(reader.is_autocommit());
         writer.execute_batch("BEGIN EXCLUSIVE; ROLLBACK;").unwrap();
     }
