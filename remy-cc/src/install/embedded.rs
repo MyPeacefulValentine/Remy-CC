@@ -9,7 +9,7 @@ use std::io::{self, Read};
 
 use flate2::read::GzDecoder;
 
-/// Gzip tar archive of every deployable file, path-relative to `~/.claude/`.
+/// Archive paths are relative to the Claude root, except `mods/` under the Remy root.
 pub(crate) const ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cc_artifacts.tar.gz"));
 
 /// Install input: settings.json merge template (repo `settings.example.json`).
@@ -121,6 +121,33 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_is_runtime_only() {
+        let names = archive_names();
+        for required in [
+            ".claude-plugin/plugin.json",
+            "hooks/hooks.json",
+            "hooks/register.tsx",
+            "hooks/runtime.ts",
+            "inventory.py",
+        ] {
+            assert!(names.contains(&format!("mods/session-sidebar/{required}")));
+        }
+        for path in names.iter().filter(|path| path.starts_with("mods/")) {
+            assert!(path.starts_with("mods/session-sidebar/"));
+            for excluded in [
+                ".test.",
+                "_test.py",
+                "fixture",
+                ".claude-plugin/types/",
+                "tsconfig",
+                "__pycache__",
+            ] {
+                assert!(!path.contains(excluded), "unexpected dev file: {path}");
+            }
+        }
+    }
+
+    #[test]
     fn withdrawn_planning_prototype_is_not_deployed() {
         let names = archive_names();
         for path in [
@@ -179,6 +206,7 @@ mod tests {
         for directory in ["hooks", "skills", "output-styles", "rules"] {
             walk(&repo_root.join(directory), directory, &mut expected);
         }
+        expected.extend(super::super::sidebar::FILES.lines().map(str::to_owned));
         assert_eq!(expected, archive_names());
     }
 

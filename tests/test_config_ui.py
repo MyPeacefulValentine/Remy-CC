@@ -183,13 +183,13 @@ def sidebar_ui(ui_home, monkeypatch):
     return binary, calls
 
 
-def _sidebar_request(path, data=None, *, headers=None, method="POST"):
+def _sidebar_request(path, data=None, *, headers=None, method="POST", raw=None):
     # Exercise source checks and JSON parsing without opening a listening socket.
     handler = config_ui.ConfigHandler.__new__(config_ui.ConfigHandler)
     handler.path = path
     handler.expected_authority = "127.0.0.1:12345"
     handler.expected_origin = "http://" + handler.expected_authority
-    body = json.dumps(data).encode()
+    body = json.dumps(data).encode() if raw is None else raw
     handler.rfile = io.BytesIO(body)
     handler.headers = {"Host": handler.expected_authority, "Origin": handler.expected_origin,
                        "X-Remy-Session": handler.session_token, "Content-Type": "application/json",
@@ -203,6 +203,11 @@ def _sidebar_request(path, data=None, *, headers=None, method="POST"):
     assert len(responses) == 1
     assert config_ui.ConfigHandler._active_request_count() == 0
     return responses[0]
+
+
+def test_sidebar_rejects_excessive_json_depth(sidebar_ui):
+    assert _sidebar_request('/api/sidebar', raw=b'[' * 5000 + b']' * 5000)[0] == 400
+    assert not sidebar_ui[1]
 
 
 def test_sidebar_independent_actions_use_only_installed_binary(sidebar_ui, ui_home, monkeypatch):

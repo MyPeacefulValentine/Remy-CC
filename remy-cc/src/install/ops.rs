@@ -21,6 +21,7 @@ use super::manifest::{self, FileRecord, LoadedManifest, Manifest};
 use super::pending::{self, PendingDeletes};
 use super::pyprobe::{self, RuntimeDescriptor};
 use super::settings;
+use super::sidebar;
 use super::storage;
 use super::util;
 use super::InstallError;
@@ -37,6 +38,7 @@ pub(crate) struct InstallParams {
     pub(crate) claude_root: PathBuf,
     pub(crate) remy_root: PathBuf,
     pub(crate) language: String,
+    pub(crate) with_session_sidebar: bool,
     pub(crate) suite_version: String,
     pub(crate) source_binary: PathBuf,
     pub(crate) python: Result<RuntimeDescriptor, InstallError>,
@@ -71,6 +73,14 @@ pub(crate) struct InstallReport {
     pub(crate) post_commit_failed: bool,
 }
 
+impl InstallReport {
+    fn note_settings_write(&mut self) {
+        if !self.changed.iter().any(|p| p == "claude/settings.json") {
+            self.changed.push("claude/settings.json".to_owned());
+        }
+    }
+}
+
 enum Payload {
     Bytes(Vec<u8>),
     File(PathBuf),
@@ -99,7 +109,10 @@ pub(crate) fn install(params: &InstallParams) -> Result<InstallReport, InstallEr
         None => None,
     };
 
-    let mut planned = plan_claude_contents(&params.language)?;
+    if let Some(reg) = old_manifest.and_then(|m| m.settings_claim.sidebar.as_ref()) {
+        reg.check_owner(&params.claude_root, &params.remy_root)?;
+    }
+    let mut planned = plan_contents(params)?;
     let exe_name = settings::managed_exe_name(&params.remy_root);
     planned.push(plan_binary(params, exe_name)?);
     match &params.python {
@@ -213,7 +226,7 @@ pub(crate) fn install(params: &InstallParams) -> Result<InstallReport, InstallEr
         .map_err(|_| InstallError::metadata("settings template is invalid"))?;
     let commands = settings::hook_commands(&params.remy_root)?;
     let prior_claim = old_manifest.map(|manifest| &manifest.settings_claim);
-    let (merged_settings, settings_claim) = settings::merge_settings_document(
+    let (mut merged_settings, mut settings_claim) = settings::merge_settings_document(
         &existing_settings,
         &template,
         &params.claude_root,
@@ -221,6 +234,40 @@ pub(crate) fn install(params: &InstallParams) -> Result<InstallReport, InstallEr
         &commands,
         prior_claim,
     )?;
+    settings_claim.sidebar = sidebar::plan(
+        &merged_settings,
+        &params.remy_root,
+        &params.claude_root,
+        prior_claim.and_then(|c| c.sidebar.as_ref()),
+        params.with_session_sidebar,
+        sidebar_python(params).is_some(),
+    )?;
+    let roots = super::Roots {
+        claude_root: params.claude_root.clone(),
+        remy_root: params.remy_root.clone(),
+    };
+    let mut before_settings = existing_settings;
+    // While updating a registered payload, suppress new loads until the whole
+    // bundle is committed. On interruption leave it off rather than load a mix.
+    let replacing_sidebar = planned
+        .iter()
+        .zip(&writes)
+        .any(|(file, write)| *write && file.role == "session_sidebar")
+        || obsolete
+            .iter()
+            .any(|p| p.starts_with(params.remy_root.join(sidebar::DIR)));
+    if replacing_sidebar {
+        if let Some(reg) = prior_claim.and_then(|c| c.sidebar.as_ref()) {
+            let mut paused = before_settings.clone();
+            sidebar::remove(&mut paused, &params.remy_root, reg)?;
+            sidebar::remove(&mut merged_settings, &params.remy_root, reg)?;
+            if before_settings != paused {
+                write_sidebar_settings(&roots, &before_settings, &paused)?;
+                before_settings = paused;
+                report.changed.push("claude/settings.json".to_string());
+            }
+        }
+    }
     let settings_bytes = storage::canonical_json_bytes(&merged_settings);
     let settings_write = !settings_path.is_file()
         || storage::sha256_file(&settings_path).map_err(io_error)?
@@ -249,8 +296,8 @@ pub(crate) fn install(params: &InstallParams) -> Result<InstallReport, InstallEr
         report.changed.push(format!("{}/{}", file.root, file.path));
     }
     if settings_write {
-        staged_write(&settings_path, &settings_bytes, false, true, &pending).map_err(io_error)?;
-        report.changed.push("claude/settings.json".to_string());
+        write_sidebar_settings(&roots, &before_settings, &merged_settings)?;
+        report.note_settings_write();
     }
 
     for target in &obsolete {
@@ -284,6 +331,19 @@ pub(crate) fn install(params: &InstallParams) -> Result<InstallReport, InstallEr
     }
     new_manifest.write(&params.remy_root)?;
 
+    // Register only after the complete payload and its ownership are durable.
+    if let Some(reg) = &new_manifest.settings_claim.sidebar {
+        match sidebar::activate(&roots, &merged_settings, reg) {
+            Ok(true) => report.note_settings_write(),
+            Ok(false) => {}
+            Err(error) => {
+                report.post_commit_failed = true;
+                report.warnings.push(format!(
+                    "sidebar activation failed: {error}; retry remy-cc sidebar enable"
+                ));
+            }
+        }
+    }
     post_commit(params, &pending, &mut report);
     Ok(report)
 }
@@ -320,6 +380,14 @@ pub(crate) fn verify(claude_root: &Path, remy_root: &Path) -> Vec<String> {
         }
         match load_settings(&claude_root.join(SETTINGS_FILE_NAME)) {
             Ok(settings_doc) => {
+                if let Some(reg) = &manifest.settings_claim.sidebar {
+                    if let Err(error) = reg
+                        .check_owner(claude_root, remy_root)
+                        .and_then(|()| sidebar::verify(&settings_doc, remy_root, reg))
+                    {
+                        warnings.push(error.message);
+                    }
+                }
                 if let Err(error) =
                     settings::verify_settings_claim(&settings_doc, &manifest.settings_claim)
                 {
@@ -417,6 +485,22 @@ pub(crate) fn uninstall(
             )),
         }
 
+        // Deregister before removing scripts. Keep the manifest for a retry if
+        // settings are malformed or changed concurrently.
+        if let Some(reg) = &manifest.settings_claim.sidebar {
+            reg.check_owner(claude_root, remy_root)?;
+            let before = load_settings(&claude_root.join(SETTINGS_FILE_NAME))?;
+            let mut after = before.clone();
+            sidebar::remove(&mut after, remy_root, reg)?;
+            if after != before {
+                let roots = super::Roots {
+                    claude_root: claude_root.to_owned(),
+                    remy_root: remy_root.to_owned(),
+                };
+                write_sidebar_settings(&roots, &before, &after)?;
+                report.note_settings_write();
+            }
+        }
         let mut parents: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
         for record in &manifest.files {
             let root = root_for(claude_root, remy_root, &record.root);
@@ -454,9 +538,12 @@ pub(crate) fn uninstall(
                         .map(|digest| digest == storage::sha256_hex(&bytes))
                         .unwrap_or(false);
                     if !unchanged {
-                        staged_write(&settings_path, &bytes, false, true, &pending)
-                            .map_err(io_error)?;
-                        report.changed.push("claude/settings.json".to_string());
+                        let roots = super::Roots {
+                            claude_root: claude_root.to_owned(),
+                            remy_root: remy_root.to_owned(),
+                        };
+                        write_sidebar_settings(&roots, &settings_doc, &cleaned)?;
+                        report.note_settings_write();
                     }
                 }
                 Err(error) => report
@@ -482,10 +569,25 @@ pub(crate) fn uninstall(
     Ok(report)
 }
 
-fn plan_claude_contents(language: &str) -> Result<Vec<PlannedFile>, InstallError> {
+fn sidebar_python(params: &InstallParams) -> Option<&str> {
+    params
+        .python
+        .as_ref()
+        .ok()
+        .map(|p| p.executable.as_str())
+        .filter(|p| Path::new(p).is_absolute())
+}
+
+fn plan_contents(params: &InstallParams) -> Result<Vec<PlannedFile>, InstallError> {
+    let language = params.language.as_str();
     let mut contents: Vec<(String, Vec<u8>)> = Vec::new();
     embedded::for_each_entry(|path, data| {
-        contents.push((path.to_string(), data.to_vec()));
+        let bytes = if path == sidebar::RUNTIME {
+            sidebar::runtime(language, sidebar_python(params).unwrap_or_default())
+        } else {
+            data.to_vec()
+        };
+        contents.push((path.to_string(), bytes));
         Ok(())
     })
     .map_err(|error| InstallError::runtime(format!("embedded payload unreadable: {error}")))?;
@@ -499,7 +601,11 @@ fn plan_claude_contents(language: &str) -> Result<Vec<PlannedFile>, InstallError
     Ok(contents
         .into_iter()
         .map(|(path, bytes)| PlannedFile {
-            root: manifest::ROOT_CLAUDE,
+            root: if Path::new(&path).starts_with(sidebar::DIR) {
+                manifest::ROOT_REMY
+            } else {
+                manifest::ROOT_CLAUDE
+            },
             role: role_for(&path),
             digest: storage::sha256_hex(&bytes),
             payload: Payload::Bytes(bytes),
@@ -594,7 +700,9 @@ fn plan_binary(params: &InstallParams, exe_name: &str) -> Result<PlannedFile, In
 }
 
 fn role_for(path: &str) -> &'static str {
-    if path.starts_with("hooks/") {
+    if Path::new(path).starts_with(sidebar::DIR) {
+        "session_sidebar"
+    } else if path.starts_with("hooks/") {
         "python_hook"
     } else if path.starts_with("skills/") {
         "claude_skill"
@@ -635,8 +743,57 @@ fn load_json_object_or_empty(path: &Path, label: &str) -> Result<Value, InstallE
     Ok(value)
 }
 
-fn load_settings(path: &Path) -> Result<Value, InstallError> {
+pub(super) fn load_settings(path: &Path) -> Result<Value, InstallError> {
     load_json_object_or_empty(path, "settings.json")
+}
+
+pub(super) fn write_sidebar_settings(
+    roots: &super::Roots,
+    before: &Value,
+    after: &Value,
+) -> Result<(), InstallError> {
+    let path = roots.claude_root.join(SETTINGS_FILE_NAME);
+    use std::io::Write;
+    // The exclusive stage also serializes installers using different Remy
+    // roots. Never move user settings aside on a failed Windows replacement.
+    fs::create_dir_all(&roots.claude_root).map_err(io_error)?;
+    let guard = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(roots.claude_root.join(".remy-settings.lock"))
+        .map_err(io_error)?;
+    guard
+        .try_lock()
+        .map_err(|_| InstallError::runtime("settings update in progress; retry"))?;
+    let stage = roots
+        .claude_root
+        .join(format!(".settings.json.remy-stage-{}", std::process::id()));
+    let mut options = fs::File::options();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&stage).map_err(io_error)?;
+    let result = (|| {
+        file.write_all(&storage::canonical_json_bytes(after))
+            .map_err(io_error)?;
+        file.sync_all().map_err(io_error)?;
+        drop(file);
+        apply_mode(&stage, &path, false, true);
+        if load_settings(&path)? != *before {
+            return Err(InstallError::runtime(
+                "settings changed during update; retry",
+            ));
+        }
+        fs::rename(&stage, &path).map_err(io_error)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&stage);
+    }
+    result
 }
 
 /// Staged same-directory write plus atomic rename for the bulk content
@@ -873,6 +1030,7 @@ mod tests {
                 claude_root: claude,
                 remy_root: remy,
                 language: language.to_string(),
+                with_session_sidebar: false,
                 suite_version: "0.8.0".to_string(),
                 source_binary: source,
                 python: Err(InstallError::runtime("Python interpreter probe failed")),
@@ -881,6 +1039,118 @@ mod tests {
             },
             _dir: dir,
         }
+    }
+
+    fn sidebar_setup() -> (Env, super::super::Roots) {
+        let mut env = setup("zh-CN");
+        let roots = super::super::Roots {
+            claude_root: env.params.claude_root.clone(),
+            remy_root: env.params.remy_root.clone(),
+        };
+        env.params.python = pyprobe::probe();
+        (env, roots)
+    }
+
+    #[test]
+    fn sidebar_no_python_or_conflict_refuses_opt_in_before_deployment() {
+        let mut env = setup("en");
+        env.params.with_session_sidebar = true;
+        assert!(install(&env.params).unwrap_err().message.contains("Python"));
+        assert!(!env.params.claude_root.join("CLAUDE.md").exists());
+        let (mut env, roots) = sidebar_setup();
+        let path = roots.claude_root.join("settings.json");
+        let other = roots.claude_root.join("local-mods/session-sidebar");
+        storage::atomic_write_json(&path, &json!({"env":{"CLAUDE_CODE_PLUGIN_DIRS": other}}))
+            .unwrap();
+        env.params.with_session_sidebar = true;
+        assert!(install(&env.params)
+            .unwrap_err()
+            .message
+            .contains("another session-sidebar"));
+        assert!(!roots.remy_root.join(sidebar::DIR).exists());
+        env.params.with_session_sidebar = false;
+        install(&env.params).unwrap();
+        assert_eq!(
+            sidebar::manage(&roots, sidebar::Action::Status).unwrap()["reason"],
+            "conflict"
+        );
+        assert!(sidebar::manage(&roots, sidebar::Action::Enable).is_err());
+        uninstall(&roots.claude_root, &roots.remy_root, false).unwrap();
+        assert_eq!(
+            load_settings(&path).unwrap()["env"]["CLAUDE_CODE_PLUGIN_DIRS"],
+            json!(other)
+        );
+    }
+
+    #[test]
+    fn sidebar_claim_cannot_be_released_from_a_different_claude_home() {
+        let (mut env, roots) = sidebar_setup();
+        env.params.with_session_sidebar = true;
+        install(&env.params).unwrap();
+        let other = super::super::Roots {
+            claude_root: roots.claude_root.with_file_name("other"),
+            remy_root: roots.remy_root.clone(),
+        };
+        let doc = load_settings(&roots.claude_root.join("settings.json")).unwrap();
+        let path = other.claude_root.join("settings.json");
+        storage::atomic_write_json(&path, &doc).unwrap();
+        assert!(sidebar::manage(&other, sidebar::Action::Disable).is_err());
+        assert!(uninstall(&other.claude_root, &other.remy_root, false).is_err());
+        env.params.claude_root = other.claude_root;
+        assert!(install(&env.params).is_err());
+        assert_eq!(load_settings(&path).unwrap(), doc);
+        assert_eq!(
+            sidebar::manage(&roots, sidebar::Action::Status).unwrap()["enabled"],
+            true
+        );
+    }
+
+    #[test]
+    fn sidebar_reinstall_and_disable_preserve_user_paths_and_find_drift() {
+        use sidebar::Action::*;
+        let (mut env, roots) = sidebar_setup();
+        let path = roots.claude_root.join("settings.json");
+        let key = "CLAUDE_CODE_PLUGIN_DIRS";
+        install(&env.params).unwrap();
+        assert!(load_settings(&path).unwrap()["env"].get(key).is_none());
+        assert_eq!(sidebar::manage(&roots, Enable).unwrap()["enabled"], true);
+        let mut doc = load_settings(&path).unwrap();
+        let managed = doc["env"][key].as_str().unwrap().to_string();
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        doc["env"][key] = json!(format!("first plugin{sep}{managed}{sep}second"));
+        storage::atomic_write_json(&path, &doc).unwrap();
+        env.params.language = "en".into();
+        install(&env.params).unwrap();
+        assert_eq!(sidebar::manage(&roots, Status).unwrap()["enabled"], true);
+        assert_eq!(sidebar::manage(&roots, Disable).unwrap()["enabled"], false);
+        assert_eq!(
+            load_settings(&path).unwrap()["env"][key],
+            format!("first plugin{sep}second")
+        );
+        sidebar::manage(&roots, Enable).unwrap();
+        let mut edited = load_settings(&path).unwrap();
+        edited["env"][key] = json!("outside");
+        storage::atomic_write_json(&path, &edited).unwrap();
+        let LoadedManifest::Current(manifest) = manifest::load(&roots.remy_root).unwrap().unwrap()
+        else {
+            panic!()
+        };
+        assert!(sidebar::verify(
+            &edited,
+            &roots.remy_root,
+            manifest.settings_claim.sidebar.as_ref().unwrap()
+        )
+        .is_err());
+        // Do not silently re-enable after someone removed the entry by hand.
+        install(&env.params).unwrap();
+        assert_eq!(sidebar::manage(&roots, Status).unwrap()["enabled"], false);
+        fs::write(roots.remy_root.join(sidebar::RUNTIME), "drift").unwrap();
+        assert_eq!(
+            sidebar::manage(&roots, Status).unwrap()["reason"],
+            "modified"
+        );
+        assert!(sidebar::manage(&roots, Enable).is_err());
+        assert_eq!(load_settings(&path).unwrap()["env"][key], "outside");
     }
 
     fn tree_snapshot(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {

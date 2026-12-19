@@ -51,14 +51,20 @@ fn main() {
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
 
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
-    for relative in DEPLOY_FILES {
+    println!("cargo:rerun-if-changed=sidebar-files.txt");
+    // Explicit runtime allowlist: never ship tests, fixtures or editor-generated types.
+    for relative in DEPLOY_FILES
+        .iter()
+        .copied()
+        .chain(include_str!("sidebar-files.txt").lines())
+    {
         let source = repo_root.join(relative);
         assert!(
             source.is_file(),
             "deploy file missing: {}",
             source.display()
         );
-        entries.push(((*relative).to_string(), source));
+        entries.push((relative.to_string(), source));
     }
     for directory in DEPLOY_DIRS {
         let source = repo_root.join(directory);

@@ -27,7 +27,8 @@ HEARTBEAT_INTERVAL = 2
 IDLE_POLL_INTERVAL = 5
 IDLE_TIMEOUT_FLOOR = 15
 LLM_TEST_TIMEOUT = 15
-SIDEBAR_TIMEOUT = 10
+# Leave time for the CLI's bounded Python runtime probe.
+SIDEBAR_TIMEOUT = 15
 SIDEBAR_REASONS = ("", "conflict", "missing_python", "not_installed", "modified", "invalid_settings")
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -386,7 +387,7 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
             if data is None:  # None is the sentinel for an error already sent.
                 self._send_json({"status": "error", "message": "invalid_payload"}, 400)
             return data
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):
             self._send_json({"status": "error", "message": "invalid_json"}, 400)
             return None
 

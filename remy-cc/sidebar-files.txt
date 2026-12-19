@@ -1,0 +1,10 @@
+mods/session-sidebar/.claude-plugin/plugin.json
+mods/session-sidebar/hooks/hooks.json
+mods/session-sidebar/hooks/register.tsx
+mods/session-sidebar/hooks/catalog.ts
+mods/session-sidebar/hooks/layout.ts
+mods/session-sidebar/hooks/presentation.ts
+mods/session-sidebar/hooks/i18n.ts
+mods/session-sidebar/hooks/runtime.ts
+mods/session-sidebar/inventory.py
+mods/session-sidebar/types/index.d.ts
