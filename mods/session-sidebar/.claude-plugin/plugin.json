@@ -1,0 +1,9 @@
+{
+  "name": "session-sidebar",
+  "version": "0.4.0",
+  "description": "Remy-CC session navigation (Preview) · 会话请求导航（预览版）",
+  "author": { "name": "Remy-CC contributors" },
+  "license": "MIT",
+  "network": { "hosts": [] },
+  "types": "./types/index.d.ts"
+}
