@@ -11,7 +11,8 @@ param(
     [switch]$NonInteractive,
     [switch]$PurgeState,
     [ValidateSet('en', 'zh-CN')][string]$Lang,
-    [switch]$Help
+    [switch]$Help,
+    [switch]$WithSessionSidebar
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,13 +22,14 @@ $Target = 'x86_64-pc-windows-msvc'
 
 function Show-Usage {
     Write-Host @"
-Usage: install.ps1 [-Uninstall] [-Lang en|zh-CN] [-NonInteractive] [-PurgeState] [-Help]
+Usage: install.ps1 [-Uninstall] [-Lang en|zh-CN] [-NonInteractive] [-WithSessionSidebar] [-PurgeState] [-Help]
 
 Options:
   (none)           Install Remy-CC
   -Uninstall       Remove Remy-CC via the installed binary
   -Lang en|zh-CN   Interface language for the deployed artifacts
   -NonInteractive  Skip prompts
+  -WithSessionSidebar  Enable Session Sidebar (Preview, v2.4.0+)
   -PurgeState      With -Uninstall, remove user-level engine state
   -Help            Show this message
 
@@ -42,6 +44,7 @@ if ($Help) { Show-Usage }
 
 try {
     if ($PurgeState -and -not $Uninstall) { throw '-PurgeState requires -Uninstall' }
+    if ($WithSessionSidebar -and $Uninstall) { throw '-WithSessionSidebar cannot be used with -Uninstall' }
 
     if ($Uninstall) {
         $remyHome = if ($env:REMY_CC_HOME) { $env:REMY_CC_HOME } else { Join-Path $env:USERPROFILE '.remy-cc' }
@@ -89,6 +92,7 @@ try {
         $cliArgs = @('install')
         if ($Lang) { $cliArgs += @('--lang', $Lang) }
         if ($NonInteractive) { $cliArgs += '--non-interactive' }
+        if ($WithSessionSidebar) { $cliArgs += '--with-session-sidebar' }
         Write-Host '[*] Running remy-cc install ...'
         & $bin @cliArgs
         exit $LASTEXITCODE

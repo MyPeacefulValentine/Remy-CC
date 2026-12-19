@@ -4,14 +4,20 @@ on:
   push:
     tags: ["v*"]
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
   create-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
     steps:
       - uses: actions/checkout@v4
       - name: Version consistency gate
@@ -25,15 +31,33 @@ jobs:
             echo "::error::version mismatch: tag=$TAG_VERSION VERSION=$FILE_VERSION remy-cc=$DAEMON_VERSION scanner-core=$SCANNER_VERSION"
             exit 1
           fi
-      - env:
+      - name: Create a new draft only
+        id: draft
+        env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          gh release view "${{ github.ref_name }}" >/dev/null 2>&1 || \
-            gh release create "${{ github.ref_name }}" --title "${{ github.ref_name }}" --generate-notes
+          set -euo pipefail
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .id')
+          if [[ -n "$existing" ]]; then
+            echo '::error::Release or draft already exists. Inspect it instead of replacing it.'
+            exit 1
+          fi
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          args=(--generate-notes)
+          if [[ -f "$notes" ]]; then args=(--notes-file "$notes"); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "$GITHUB_REF_NAME" "${args[@]}"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -er --arg tag "$GITHUB_REF_NAME" '[.[] | select(.tag_name == $tag and .draft)] | if length == 1 then .[0].id else error("expected one draft") end')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
     needs: create-release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -51,15 +75,25 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - run: cargo build --release --manifest-path remy-cc/Cargo.toml --target ${{ matrix.target }}
+      - run: cargo build --locked --release --manifest-path remy-cc/Cargo.toml --target ${{ matrix.target }}
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
-
+      - uses: actions/setup-python@v5
+        if: runner.os != 'macOS'
+        with:
+          python-version: '3.12'
+      - name: Check native installer and sidebar before packaging
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          binary="remy-cc/target/${{ matrix.target }}/release/remy-cc"
+          if [ "$RUNNER_OS" = Windows ]; then binary="$binary.exe"; fi
+          python -I -B tests/release_install_probe.py --binary "$binary"
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          ASSET="remy-cc-${{ github.ref_name }}-${{ matrix.target }}.tar.gz"
+          ASSET="remy-cc-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz"
           BIN_DIR="remy-cc/target/${{ matrix.target }}/release"
           tar -czf "$ASSET" -C "$BIN_DIR" remy-cc
           if command -v sha256sum >/dev/null 2>&1; then
@@ -71,10 +105,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $asset = "remy-cc-${{ github.ref_name }}-${{ matrix.target }}.zip"
+          $asset = "remy-cc-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
           Compress-Archive -Path "remy-cc/target/${{ matrix.target }}/release/remy-cc.exe" -DestinationPath $asset
           "$((Get-FileHash $asset -Algorithm SHA256).Hash.ToLower())  $asset" | Set-Content "$asset.sha256" -Encoding ascii
-
       - name: Attest build provenance (Unix)
         if: runner.os != 'Windows'
         uses: actions/attest-build-provenance@v4
@@ -85,9 +118,29 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: remy-cc-*.zip
-
-      - name: Upload assets
+      - name: Upload to this run's draft without overwriting
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
         shell: bash
-        run: gh release upload "${{ github.ref_name }}" remy-cc-* --clobber
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e --arg tag "$GITHUB_REF_NAME" '.draft and .tag_name == $tag'
+          gh release upload "$GITHUB_REF_NAME" remy-cc-*
+
+  publish:
+    needs: [create-release, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check all four packages and checksums, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I -B tests/verify_release_assets.py --repo "$GITHUB_REPOSITORY" --id "$RELEASE_ID" --tag "$GITHUB_REF_NAME" --draft
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false --jq '.html_url'

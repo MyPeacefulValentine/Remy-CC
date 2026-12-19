@@ -1,5 +1,11 @@
 # Testing
 
+## Optional Session Sidebar (2.4.0)
+
+From the workspace root, run `claude plugin validate Remy-CC/mods/session-sidebar` and `claude plugin test Remy-CC/mods/session-sidebar` on a compatible development host. Run `python -I -B Remy-CC/mods/session-sidebar/inventory_test.py` with synthetic transcripts only. The host test runner checks the returned trees and callbacks, not actual terminal paint.
+
+After building, run `python -I Remy-CC/tests/release_install_probe.py --binary <release-binary>`; add `--upgrade-from <trusted-2.3.2-binary>` for an upgrade rehearsal. The probe uses fresh temporary roots, not your installed settings. It checks default-off installation, the runtime allowlist and hashes, the deployed UI adapter calling the installed CLI, repeated activation, language changes, registration preservation across reinstall, disable, opt-in and uninstall. Rust tests cover conflicting personal plugins, missing Python and file drift. An enabled v4 manifest adds `settings_claim.sidebar` for one path bound to the owning Claude settings file; old manifests without it claim no registration. If an enabled bundle needs replacement, the path is temporarily detached to keep new sessions from loading a partial update. After an interrupted replacement, rerun installation with `--with-session-sidebar` to restore it. The registration is written after ownership and removed before relinquishing ownership. After an interrupted change inspect `sidebar status` and `verify`, then explicitly enable or disable as intended. Tests do not load a real user's transcript.
+
 ## Environment
 
 Remy-CC supports Python 3.10 or newer. Install the pinned development tools with:
@@ -15,6 +21,44 @@ Install the optional high-precision parser packages with:
 ```bash
 python -m pip install -r requirements-tree-sitter.txt
 ```
+
+## MCP Minimal view and metadata contracts
+
+Run these targeted checks from the workspace root (the directory containing
+`Remy-CC/`), using the existing development dependencies:
+
+```bash
+python -m pytest Remy-CC/tests/test_injector.py Remy-CC/tests/test_mcp_minimal.py -q -p no:cacheprovider
+cargo build --release --workspace --offline --manifest-path Remy-CC/remy-cc/Cargo.toml
+python -m pytest Remy-CC/tests/test_mcp_rust_parity.py -k "metadata_contract or tool_listing or byte_parity or byte_groups_leave_db_unchanged" -q -p no:cacheprovider
+```
+
+The Python checks use temporary SQLite fixtures to verify zh-CN/en statistics,
+cluster-map-before-query-entry ordering, the three short entries, locators,
+usable short summaries and localized placeholders. They cover fixed database
+`meta.last_updated` and missing-value `Unknown`, the stale-summary barrier and
+fallback to older usable versions, hint-only early returns for missing or
+malformed-JSON templates, and existing missing/empty database and rendering
+error behavior. Do not run the real workspace injector to manufacture results.
+
+The Rust metadata checks are
+`test_server_instructions_metadata_contract` (actual
+`initialize.instructions`) and `test_navigate_description_metadata_contract`
+(actual `tools/list` description). The selection also preserves the 13-tool
+listing, byte-parity groups, and database snapshot hash checks. Review input
+schemas against the unchanged baseline definitions and diff; an `object` type
+check alone is not full schema-compatibility evidence. The temporary fixture
+prewarms a synthetic navigation cache, but this selection does not execute
+`query_navigate` or make model/network requests, use real credentials, install,
+restart, or touch real deployment directories. The Python server remains a
+development-time rendering oracle, not the production host.
+
+Metadata acceptance requires a release binary built from the changed source.
+Missing dependencies, missing/stale binaries, and skipped checks are acceptance
+blockers, not passes; report them without automatically installing anything.
+These commands document the acceptance procedure, not results from this change.
+Passing text/rendering checks would not establish token savings, performance,
+or model-behavior improvements.
 
 ## Verification baseline
 
@@ -803,6 +847,62 @@ provider arm are deleted in the same batch; the daemon suites run rust-only
 (`test_daemon_provider.py`), hook IPC failures emit diagnostics instead of
 falling back, and enrichment stays available without a running daemon
 (INV-R1, `test_daemon_ipc.py`).
+
+## Enrichment output contract
+
+Run from the workspace root with existing development dependencies:
+
+```bash
+cargo build --workspace --offline --manifest-path Remy-CC/remy-cc/Cargo.toml
+cargo test --offline --manifest-path Remy-CC/remy-cc/Cargo.toml -p remy-cc hook_client::tests
+python -m pytest Remy-CC/tests/test_daemon_ipc.py -q -p no:cacheprovider
+python -m pytest Remy-CC/tests/test_remy_config.py -q -p no:cacheprovider
+pyright -p Remy-CC/pyrightconfig.json
+```
+
+The IPC suite uses `target/debug/remy-cc`, not the release binary. Its existing skip check detects missing tools/binaries, not stale binaries: build from the source under acceptance first. Missing dependencies, stale/missing binaries, skipped required cases, and failures are blockers, not passes. Do not install dependencies automatically to manufacture a result.
+
+The production-DDL fixture reads `skills/remy-index/schema.sql`; `test_enrichment_rust_scan_uses_production_index` also generates a database through the Rust scan command. Existing Python-oracle fixtures remain as compatibility coverage. The module-local environment fixture isolates HOME, USERPROFILE, REMY_CC_HOME and CLAUDE_CONFIG_DIR and clears sample-affecting Remy/model settings. All projects and homes are temporary, and IPC endpoints bind loopback only. The suite does not use deployment directories, real model credentials, model requests, or remote services; the shared test helper still inherits the environment outside this local control.
+
+Coverage includes:
+- `test_enrichment_neighbors_are_stable_under_permutation_and_indexes`, duplicate-edge and mixed/missing/unknown-category tests: bounded deterministic selection and evidence preservation with production, covering, and absent edge indexes.
+- `test_enrichment_via_examples_are_bounded_without_losing_categories`, imports fallback, long identity/title and Unicode-budget tests: complete identifiers, explicit omission, per-direction/import caps, unchanged fallback conditions, and a 4,000-Unicode-scalar limit including the wrapper and notices.
+- `test_enrichment_body_and_freshness_output_matrix`, `test_enrichment_promote_observes_current_job_state`, `test_enrichment_all_job_states_preserve_actions`, and `test_enrichment_display_caps_do_not_limit_import_job_coordination`: context-only output with no permission field, and coordination beyond the displayed imports.
+- Initial refusal, missing database/target, post-connect failure, database-error, and lost-submit-response tests: body availability at initial IPC failure, diagnostics after connection, and no replay of an unknown submission outcome.
+- Configuration tests cover user/project/environment precedence and existing tier, entry, and signature-prefix behavior; the configuration registry does not gain a budget field.
+
+## Declared Read range contract
+
+A `Read` request may declare `offset`/`limit`. When both resolve to usable positive safe integers, the body narrows to the symbols whose indexed span overlaps `[offset, offset+limit-1]`; `offset` defaults to 1 only when absent, never when explicitly unusable. Every other request keeps the file-level overview. The declared span is not the range the host actually read, and this hook runs before the read.
+
+- `test_enrichment_declared_range_selects_overlapping_symbols`, `test_enrichment_range_keeps_necessary_neighbor_past_the_file_cap`, and `test_enrichment_range_evidence_does_not_borrow_unselected_edges`: selection precedes the display cap, and provenance/`via` come only from edges the selected symbols own.
+- `test_enrichment_degrades_to_file_scope`, `test_enrichment_any_conflict_in_the_file_degrades_to_file_scope`, `test_enrichment_anchor_limit_degrades_instead_of_truncating`, and `test_enrichment_unattributed_caller_degrades_to_file_scope`: unknown spans, any conflicting definition in the file (including one outside the read window), unattributable edge callers, no overlap, and more than 32 overlapping names all degrade the whole file with a stated reason rather than claiming a truncated selection. The conflict check runs before names are chosen, per the plan.
+- `test_enrichment_declared_range_degrades_on_index_without_span_tables`: an index predating `symbol_occurrences` degrades to file scope instead of failing. This is a deliberate departure from "SQL errors propagate as diagnostics": a missing span table is an index-capability gap, not a defect, and returning nothing would break the stronger promise that a declared range only narrows.
+- `test_enrichment_range_with_no_selected_neighbors_keeps_its_scope`, `test_enrichment_imports_fallback_still_answers_raw_file_relations`, and `test_enrichment_range_keeps_remote_consumers`: an empty selected neighborhood keeps its own explanation, the import fallback remains reserved for files with no raw relations, and consumers outside the target file are retained.
+- `test_enrichment_range_metadata_share_the_character_budget`, `test_enrichment_unusable_range_values_still_serve_the_file_body`, and `test_enrichment_non_read_tools_ignore_declared_range`: range metadata competes inside the same 4,000-character budget, and an unusable declaration on any tool never turns a valid request into a parse failure.
+
+Rust tests cover the input boundary that makes this safe: `range_fields_keep_their_acceptance_surface`, `unusable_numbers_degrade_instead_of_failing_the_request`, `known_fields_keep_their_former_rejections`, `old_object_and_sequence_forms_are_preserved`, `ignored_values_keep_their_former_escape_tolerance`, `short_reads_and_buffers_do_not_change_classification`, and `span_summary_fits_its_budget_and_never_truncates_a_name`. The request decoder lives in `src/hook_client/input.rs` and classifies the two range fields by observing the bytes handed to `serde_json` while `IgnoredAny` consumes them.
+
+**Dependency coupling.** That classification relies on two implementation properties of the pinned `serde_json` 1.0.151: object fields call their `DeserializeSeed` only after the colon is consumed, and the reader keeps a single-byte lookahead. These are not public trait guarantees. Upgrading `serde`/`serde_json` must re-run the range-input acceptance tests and the short-read/buffer matrix above; a clean compile does not establish that the window still sees the first byte of a value.
+
+Rust tests `complete_context_counts_unicode_at_budget_boundary` and `evidence_and_full_entries_remain_bounded` cover precise budget accounting and minimal state/direction output. `via_with_embedded_nul_is_bounded_before_display` checks the byte and scalar limits even when SQLite text length stops at NUL. `body_snapshot_survives_concurrent_commit` pins a read snapshot, synchronizes a separate writer commit, and checks old metadata/details/evidence followed by a new snapshot; `body_snapshot_releases_on_success_and_error` checks release after successful, empty, and SQL-error paths. These are bounded fixtures, not a proof of every interleaving. IPC freshness is a separate observation, not the same atomic snapshot as the body.
+
+For resource comparison, preserve before/after source and binary identities, use the same production DDL and 2/201/1001-file, high-fanout and 500-import fixtures, and record warmups, sample count, median and nearest-rank p95. End-to-end process time includes launch, configuration and path normalization, not only SQL. Do not compare runs under different concurrent loads as causal evidence. Existing timeout/resource tests must pass; new overhead affecting the goal requires review. Character counts do not establish token savings, model quality, or performance improvement.
+
+**Declared-range measurement (2026-10-25).** Release builds of `62badbc` and the working tree, identical dependency set, production DDL, 2 warmups + 20 samples per cell:
+
+| Fixture | Files/relations/imports | File mode | Declared mode |
+| :-- | :-- | --: | --: |
+| small | 2/32/0 | 9.05 ms | 9.42 ms |
+| mid_fanout | 201/1500/0 | 10.16 ms | 9.31 ms |
+| large | 1001/32/0 | 8.28 ms | 8.98 ms |
+| imports | 2/0/500 | 54.79 ms | 56.78 ms |
+| span_dense | 2/200/0 | 8.55 ms | 9.77 ms |
+| span_conflict | 2/200/0 | 9.06 ms | 9.15 ms |
+
+Process time is dominated by launch (about 9 ms), so these deltas are not a query-cost signal. Measuring the statements directly on a 2000-edge fixture separates them: the outgoing neighbor query drops from 373 µs (file) to 28 µs (span), while the quality check costs 26 µs and the overlap query 29 µs — roughly 55 µs added against 345 µs saved. On a fixture whose span selects a relation-free symbol, the body shrinks from 1565 to 327 characters with process time unchanged.
+
+These are finite observations on synthetic fixtures, not a production profile. The comparison does not cover indexes without `symbol_occurrences`, concurrent writers, or projects far larger than 1001 files.
 
 ## query_dependencies dedicated suite (Rust single-implementation)
 

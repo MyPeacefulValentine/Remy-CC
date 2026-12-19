@@ -10,6 +10,12 @@ python -B -m pytest Remy-CC/tests/test_prompt_contracts.py Remy-CC/tests/test_pl
 
 成对案例的离线测试只检查输入和评分结构，不执行模型或自动判断回答语义。隔离安装探针在新临时 HOME 检查实际技能/模板字节、语言描述替换、manifest 和用户文件保留，不覆盖开发者真实安装。被撤出的原型文件不得残留在嵌入档案中。程序测试、安装验证与模型行为结论须分别报告。
 
+## 会话导航侧栏（2.4.0 可选组件）
+
+从工作区根运行 `claude plugin validate Remy-CC/mods/session-sidebar`、`claude plugin test Remy-CC/mods/session-sidebar`；开发宿主须支持插件测试。运行 `python -I -B Remy-CC/mods/session-sidebar/inventory_test.py` 只使用合成会话。宿主测试检查返回的组件树和回调，不等于真实终端绘制。
+
+构建后执行 `python -I Remy-CC/tests/release_install_probe.py --binary <发行二进制>`；可附加 `--upgrade-from <可信的2.3.2二进制>` 演练升级。探针使用新建的临时主目录，检查默认不注册、运行文件清单与哈希、部署后的配置界面适配器调用已安装 CLI、重复启用、切换语言、重装保留、关闭、安装时启用和卸载。Rust 测试另查个人版冲突、Python 缺失及文件变动。v4 清单的可选 `settings_claim.sidebar` 仅认领一个注册路径，并绑定到对应的 Claude 配置文件；旧清单缺此字段时不认领。更新已启用的组件文件前先临时移除加载路径，避免新会话读到更新了一半的文件。如果更新中断，用 `--with-session-sidebar` 重装恢复。启用先写归属再注册，关闭先撤注册再释放归属。切换中断后先查 `sidebar status` 和 `verify`，按意图明确启用或关闭；不使用真实用户会话做测试。
+
 ## 环境
 
 Remy-CC 支持 Python 3.10 及以上版本。使用以下命令安装固定版本的开发工具：
@@ -25,6 +31,36 @@ python -m pip install -r requirements-dev.txt
 ```bash
 python -m pip install -r requirements-tree-sitter.txt
 ```
+
+## MCP Minimal 视图与元数据契约
+
+从工作区根目录（包含 `Remy-CC/` 的目录）使用现有开发依赖执行定向检查：
+
+```bash
+python -m pytest Remy-CC/tests/test_injector.py Remy-CC/tests/test_mcp_minimal.py -q -p no:cacheprovider
+cargo build --release --workspace --offline --manifest-path Remy-CC/remy-cc/Cargo.toml
+python -m pytest Remy-CC/tests/test_mcp_rust_parity.py -k "metadata_contract or tool_listing or byte_parity or byte_groups_leave_db_unchanged" -q -p no:cacheprovider
+```
+
+Python 检查使用临时 SQLite fixture 核对 zh-CN/en 统计、集群地图先于短入口的
+顺序、三个查询入口、定位信息、可用 short 摘要及本地化占位符；覆盖固定数据库
+`meta.last_updated` 与缺失时的 `Unknown`、stale 摘要屏障与旧可用版本回溯、
+模板缺失或 JSON 损坏时仅提示提前返回，以及既有无库/空库和渲染异常行为。
+不得运行真实工作区 injector 来制造结果。
+
+Rust 元数据检查为 `test_server_instructions_metadata_contract`（实际
+`initialize.instructions`）和 `test_navigate_description_metadata_contract`
+（实际 `tools/list` description）。所选范围还保留 13 工具清单、字节平价
+分组和数据库快照 hash 检查。输入 schema 应对照未变化的基线定义与 diff；
+仅检查 `object` 类型不构成完整 schema 兼容证据。临时 fixture 会预热合成导航
+缓存，但此选择不执行 `query_navigate`，不请求模型或网络，不使用真实凭据，
+不安装、重启或触及真实部署目录。Python 服务器仍是开发期渲染 oracle，
+不是生产宿主。
+
+元数据验收要求使用本次源码构建的 release 二进制。缺依赖、缺失/旧二进制及
+skip 均为验收阻塞，不算通过；报告阻塞，不自动安装。上述命令说明验收流程，
+不表示本次修改已经执行验证。文本/渲染检查通过也不证明 token 节省、性能或
+模型行为改善。
 
 ## 验证基线
 
@@ -681,6 +717,62 @@ iterdump 一致，`tests/test_run_routing.py` 覆盖 run.py 路由（结构段 s
 同批删除；daemon 套件转 rust 单臂（`test_daemon_provider.py`），hook IPC
 失败改输出诊断而非回退，enrichment 在 daemon 停止时仍可用
 （INV-R1，`test_daemon_ipc.py`）。
+
+## 富化输出契约
+
+从工作区根目录使用已有开发依赖运行：
+
+```bash
+cargo build --workspace --offline --manifest-path Remy-CC/remy-cc/Cargo.toml
+cargo test --offline --manifest-path Remy-CC/remy-cc/Cargo.toml -p remy-cc hook_client::tests
+python -m pytest Remy-CC/tests/test_daemon_ipc.py -q -p no:cacheprovider
+python -m pytest Remy-CC/tests/test_remy_config.py -q -p no:cacheprovider
+pyright -p Remy-CC/pyrightconfig.json
+```
+
+IPC 套件实际调用 `target/debug/remy-cc`，不是 release 二进制。现有 skip 检查只检测缺工具或缺二进制，不检测陈旧产物；先从待验收源码构建。缺依赖、陈旧或缺失二进制、必需用例 skip 和失败都是阻塞，不算通过；不得自动安装依赖制造通过结果。
+
+生产 DDL 夹具读取 `skills/remy-index/schema.sql`；`test_enrichment_rust_scan_uses_production_index` 还通过 Rust scan 生成数据库。原 Python oracle 夹具保留兼容回归。模块内环境夹具隔离 HOME、USERPROFILE、REMY_CC_HOME、CLAUDE_CONFIG_DIR，并清除影响样本的 Remy 和模型配置。所有项目及 home 都位于临时目录，IPC 端点仅绑定 loopback。不使用部署目录、真实模型凭据、模型请求或远端服务；共享测试辅助函数在这些局部控制以外仍继承环境。
+
+覆盖范围：
+- `test_enrichment_neighbors_are_stable_under_permutation_and_indexes`、重复边及混合/缺失/未知类别测试：在生产、覆盖及无边索引布局下验收确定性选择与证据保留。
+- `test_enrichment_via_examples_are_bounded_without_losing_categories`、imports 回退、长标识/标题及 Unicode 预算测试：完整标识、明确省略、每方向/imports 上限、回退条件保持，以及包含包装和说明的 4,000 Unicode 标量字符上界。
+- `test_enrichment_body_and_freshness_output_matrix`、`test_enrichment_promote_observes_current_job_state`、`test_enrichment_all_job_states_preserve_actions`、`test_enrichment_display_caps_do_not_limit_import_job_coordination`：只输出上下文、不含权限字段；协调范围不受展示 imports 截断影响。
+- 初始连接拒绝、缺库/目标、连接后故障、数据库错误和提交响应丢失测试：初连失败仍可提供正文，连接后错误输出诊断，不重放结果未知的提交。
+- 配置测试覆盖用户/项目/环境优先级及既有档位、条目和签名前缀行为；配置注册表不新增预算字段。
+
+Rust 单测 `complete_context_counts_unicode_at_budget_boundary`、`evidence_and_full_entries_remain_bounded` 检查精确预算与最小状态/方向输出。`via_with_embedded_nul_is_bounded_before_display` 验证SQLite文本长度在NUL处结束时仍受字节与标量字符界限约束。`body_snapshot_survives_concurrent_commit` 固定读取快照，同步另一个 writer 的提交，核对旧元数据/详情/证据，再核对新快照；`body_snapshot_releases_on_success_and_error` 检查成功、空结果与 SQL 错误后的释放。这些是限定夹具，不证明全部交错行为。IPC 新鲜度是独立观测，不与正文共享原子快照。
+
+资源对比保留前后源码和二进制身份，使用相同生产 DDL、2/201/1001 文件、高扇出及 500 条 imports 夹具，记录预热、样本数、中位数和最近秩 p95。端到端进程时间包含启动、配置和路径归一化，不只是 SQL 时间。不同并发负载下的测量不能当因果证据；既有超时/资源测试必须通过，影响目标的新增开销须审视。字符数量不证明 token 节省、模型质量或性能改善。
+
+**声明范围测量（2026-10-25）。** `62badbc` 与工作树的 release 构建，依赖集相同，生产 DDL，每格 2 次预热 + 20 次样本：
+
+| 夹具 | 文件/关系/imports | 文件模式 | 声明范围模式 |
+| :-- | :-- | --: | --: |
+| small | 2/32/0 | 9.05 ms | 9.42 ms |
+| mid_fanout | 201/1500/0 | 10.16 ms | 9.31 ms |
+| large | 1001/32/0 | 8.28 ms | 8.98 ms |
+| imports | 2/0/500 | 54.79 ms | 56.78 ms |
+| span_dense | 2/200/0 | 8.55 ms | 9.77 ms |
+| span_conflict | 2/200/0 | 9.06 ms | 9.15 ms |
+
+进程时间主要由启动开销（约 9 ms）决定，因此这些差值不能当作查询成本信号。在 2000 条边的夹具上直接测量语句可以分离：出向邻居查询从 373 µs（文件）降到 28 µs（范围），质量检查 26 µs、重叠查询 29 µs——约增加 55 µs，节省 345 µs。当范围选中的符号没有关系时，正文从 1565 字符降到 327 字符，进程时间基本不变。
+
+这些是合成夹具上的有限观测，不是生产画像。对比未覆盖缺少 `symbol_occurrences` 的索引、并发写入，以及远大于 1001 文件的项目。
+
+## 声明式 Read 范围契约
+
+`Read` 请求可声明 `offset`/`limit`。当两者都是可用的正安全整数时，正文收窄到索引跨度与 `[offset, offset+limit-1]` 重叠的符号；`offset` 仅在缺省时取 1，显式不可用时绝不改为 1。其余请求保持文件级概览。声明区段不是宿主实际读取的范围，本钩子在读取之前运行。
+
+- `test_enrichment_declared_range_selects_overlapping_symbols`、`test_enrichment_range_keeps_necessary_neighbor_past_the_file_cap`、`test_enrichment_range_evidence_does_not_borrow_unselected_edges`：选择先于展示上限，provenance 与 `via` 只来自被选中符号自己的边。
+- `test_enrichment_degrades_to_file_scope`、`test_enrichment_any_conflict_in_the_file_degrades_to_file_scope`、`test_enrichment_anchor_limit_degrades_instead_of_truncating`、`test_enrichment_unattributed_caller_degrades_to_file_scope`：未知跨度、文件内任意冲突定义（包括位于读取窗口之外的）、caller 无法归属、无重叠及超过 32 个名称都整体降级并说明原因，不冒充截断后的完整选择。冲突检查先于名称选择执行，与计划一致。
+- `test_enrichment_declared_range_degrades_on_index_without_span_tables`：缺少 `symbol_occurrences` 的旧索引降级为文件级而非失败。这是对"SQL 错误作为诊断传播"的有意偏离：缺表属于索引能力缺口而非缺陷，返回空会破坏"声明范围只收窄"这一更强承诺。
+- `test_enrichment_range_with_no_selected_neighbors_keeps_its_scope`、`test_enrichment_imports_fallback_still_answers_raw_file_relations`、`test_enrichment_range_keeps_remote_consumers`：空选中邻域保留自身说明，imports 回退仍只留给原始关系为空的文件，目标文件之外的消费者保留。
+- `test_enrichment_range_metadata_share_the_character_budget`、`test_enrichment_unusable_range_values_still_serve_the_file_body`、`test_enrichment_non_read_tools_ignore_declared_range`：范围元数据在同一 4,000 字符预算内竞争，任何工具上的不可用声明都不会把有效请求变成解析失败。
+
+Rust 侧验收输入边界：`range_fields_keep_their_acceptance_surface`、`unusable_numbers_degrade_instead_of_failing_the_request`、`known_fields_keep_their_former_rejections`、`old_object_and_sequence_forms_are_preserved`、`ignored_values_keep_their_former_escape_tolerance`、`short_reads_and_buffers_do_not_change_classification`、`span_summary_fits_its_budget_and_never_truncates_a_name`。请求解码位于 `src/hook_client/input.rs`，通过观察交给 `serde_json` 的字节、由 `IgnoredAny` 消费值来分类两个范围字段。
+
+**依赖耦合。** 该分类依赖锁定版本 `serde_json` 1.0.151 的两项实现性质：对象字段在消费冒号后才调用其 `DeserializeSeed`，读取器保留一个前瞻字节。二者不是公开 trait 保证。升级 `serde`/`serde_json` 时必须重跑上文的范围输入验收与短读/缓冲矩阵；编译通过不能证明窗口仍看到值的首字节。
 
 ## query_dependencies 专项套（Rust 单实现）
 

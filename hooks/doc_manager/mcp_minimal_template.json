@@ -1,105 +1,29 @@
 {
-  "section_title": "## 📡 Code Intelligence (MCP Available)",
-  "intro": {
-    "zh-CN": "以下 MCP tools 提供代码语义查询，无需读取完整源文件：",
-    "en": "MCP tools provide semantic code queries without reading full source files:"
+  "entry_title": {
+    "zh-CN": "## 查询入口",
+    "en": "## Query Entry Points"
   },
-  "table_header": {
-    "zh-CN": ["场景", "Tool", "用途"],
-    "en": ["Scenario", "Tool", "Purpose"]
+  "entry_intro": {
+    "zh-CN": "以下例子仅在本会话已连接 MCP 时可用；完整工具说明见 MCP 元数据。",
+    "en": "These examples are available only when this session is connected to MCP; see MCP metadata for full tool guidance."
   },
-  "tools": [
+  "entry_examples": [
     {
-      "scenario": {"zh-CN": "定位符号", "en": "Locate symbol"},
       "call": "query_symbol(name)",
-      "purpose": {"zh-CN": "查找函数/类的文件位置、签名、层", "en": "Find file location, signature, layer"}
+      "purpose": {"zh-CN": "定位符号", "en": "Locate a symbol"}
     },
     {
-      "scenario": {"zh-CN": "符号摘要", "en": "Symbol summary"},
-      "call": "query_symbol_summary(name)",
-      "purpose": {"zh-CN": "获取函数/类的 docstring 摘要，无需 Read 源文件", "en": "Get function/class docstring summary without Read"}
+      "call": "query_search(text)",
+      "purpose": {"zh-CN": "搜索索引", "en": "Search the index"}
     },
     {
-      "scenario": {"zh-CN": "文件摘要", "en": "File summary"},
-      "call": "query_file_summary(file)",
-      "purpose": {"zh-CN": "获取文件级语义摘要：角色、关键符号、层级", "en": "Get file-level semantic summary: role, key symbols, layer"}
-    },
-    {
-      "scenario": {"zh-CN": "上游调用者", "en": "Upstream callers"},
-      "call": "query_callers(symbol)",
-      "purpose": {"zh-CN": "谁调用了这个函数", "en": "Who calls this function"}
-    },
-    {
-      "scenario": {"zh-CN": "下游被调用", "en": "Downstream callees"},
-      "call": "query_callees(symbol)",
-      "purpose": {"zh-CN": "这个函数调用了谁", "en": "What does this function call"}
-    },
-    {
-      "scenario": {"zh-CN": "影响分析", "en": "Impact analysis"},
-      "call": "query_impact(files)",
-      "purpose": {"zh-CN": "修改该文件会波及哪些模块", "en": "Which modules are affected by changes"}
-    },
-    {
-      "scenario": {"zh-CN": "事件模式", "en": "Event patterns"},
-      "call": "query_patterns()",
-      "purpose": {"zh-CN": "Django/PyQt 信号连接关系", "en": "Django/PyQt signal connections"}
-    },
-    {
-      "scenario": {"zh-CN": "结构化搜索", "en": "Structured search"},
-      "call": "query_search(text, match='all', language='', symbol_type='', path_hint='')",
-      "purpose": {"zh-CN": "按all/any/phrase语义搜索符号，并按语言、类型和路径过滤", "en": "Search symbols with all/any/phrase semantics and language/type/path filters"}
-    },
-    {
-      "scenario": {"zh-CN": "调用路径", "en": "Call path"},
-      "call": "query_flow(symbols)",
-      "purpose": {"zh-CN": "查找多个符号间的调用路径（双向 BFS）", "en": "Find call paths among symbols (bidirectional BFS)"}
-    },
-    {
-      "scenario": {"zh-CN": "集群摘要", "en": "Cluster summary"},
-      "call": "query_cluster_summary(name?)",
-      "purpose": {"zh-CN": "子系统级语义概览：入口、契约、依赖", "en": "Subsystem-level overview: entry, contract, dependencies"}
-    },
-    {
-      "scenario": {"zh-CN": "集群文件列表", "en": "Cluster files"},
-      "call": "query_cluster_files(cluster)",
-      "purpose": {"zh-CN": "列出指定 cluster 的成员文件，可选附短摘要", "en": "List a cluster's member files, optionally with short summaries"}
-    },
-    {
-      "scenario": {"zh-CN": "按意图导航", "en": "Navigate by intent"},
-      "call": "query_navigate(intent, top_k=5)",
-      "purpose": {"zh-CN": "用自然语言意图定位相关 cluster/file/symbol", "en": "Locate relevant cluster/file/symbol by natural-language intent"}
-    },
-    {
-      "scenario": {"zh-CN": "文件导入关系", "en": "File import relations"},
-      "call": "query_dependencies(files, direction='both', depth=2)",
-      "purpose": {"zh-CN": "文件级导入/包含关系（调用图不表达的纯导入依赖）", "en": "File-level import/include relations (pure import deps the call graph does not express)"}
+      "call": "query_dependencies(files)",
+      "purpose": {"zh-CN": "查询文件导入/包含关系", "en": "Query file import/include relations"}
     }
   ],
-  "usage_title": {
-    "zh-CN": "**使用时机**:",
-    "en": "**When to use**:"
-  },
-  "usage_hints": {
-    "zh-CN": [
-      "了解项目结构或模块职责时 → query_symbol + query_symbol_summary + query_file_summary（替代 Read 全文件）",
-      "评估修改影响时 → query_impact（替代手动 Grep 搜索）",
-      "追踪调用链时 → query_callers / query_callees（替代逐文件阅读）",
-      "⚠ 当目标仅是理解函数签名或用途时，应优先调用 query_symbol_summary，而非 Read 整个源文件",
-      "⚠ 当目标是了解整个文件的角色时，应优先调用 query_file_summary，而非 Read 整个源文件",
-      "⚠ 当目标是确认调用关系时，应优先调用 query_callers/query_callees，而非逐文件 Grep",
-      "⚠ 当目标是了解 cluster 内文件分布时，应优先调用 query_cluster_files，而非手动 grep cluster 目录",
-      "⚠ 当目标是文件级导入关系（谁导入它/它导入谁）时，应优先调用 query_dependencies，而非 grep import 语句或 query_impact"
-    ],
-    "en": [
-      "Understanding project/module structure → query_symbol + query_symbol_summary + query_file_summary (instead of Read)",
-      "Assessing change impact → query_impact (instead of manual Grep)",
-      "Tracing call chains → query_callers / query_callees (instead of file-by-file reading)",
-      "⚠ When your goal is to understand a function's signature or purpose, prefer query_symbol_summary over reading the full source file",
-      "⚠ When your goal is to understand a file's overall role, prefer query_file_summary over reading the full source file",
-      "⚠ When your goal is to confirm call relationships, prefer query_callers/query_callees over file-by-file grep",
-      "⚠ When your goal is to understand file distribution within a cluster, prefer query_cluster_files over manual grep",
-      "⚠ When your goal is file-level import relations (who imports it / what it imports), prefer query_dependencies over grepping import statements or query_impact"
-    ]
+  "entry_note": {
+    "zh-CN": "索引用于定位；核实实现或准备修改时仍需读取源码。此视图不证明连接状态或索引新鲜度。",
+    "en": "Use the index to locate code; read source to verify implementation or prepare edits. This view does not establish connection status or index freshness."
   },
   "cluster_title": {
     "zh-CN": "## 集群概览",

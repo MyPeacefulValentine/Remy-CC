@@ -45,7 +45,10 @@ def _endpoint(model: str) -> dict:
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser("remy-eval", description=__doc__)
     ap.add_argument("--arms", nargs="+", default=["A-baseline", "B-remy"],
-                    help="arms to run (A-baseline / B-remy)")
+                    help="arms to run (A-baseline / B-remy / C-enrich / C-enrich-file). "
+                         "C-enrich adds the deployed hook's relationship context to reads, "
+                         "asking for the declared line range; C-enrich-file asks for the "
+                         "file-level overview instead.")
     ap.add_argument("--reps", type=int, default=1, help="repetitions per task x arm")
     ap.add_argument("--model", default=remy_config.load_config(strict=True).get("REMY_EVAL_MODEL"))
     ap.add_argument("--target", type=Path, default=_REMY_ROOT,
@@ -57,6 +60,14 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--quick", action="store_true",
                     help="smoke test: first task, 1 rep")
     ap.add_argument("--max-turns", type=int, default=12)
+    ap.add_argument("--temperature", type=float, default=0.2,
+                    help="sampling temperature. A comparison whose outcome swings "
+                         "between runs gains from a lower value, which shrinks the "
+                         "sampling noise the treatment has to overcome.")
+    ap.add_argument("--obs-char-cap", type=int, default=6000,
+                    help="characters of each tool result handed to the model. A read "
+                         "that also carries enrichment exceeds the default, so a run "
+                         "measuring enrichment needs a cap that holds the whole result.")
     ap.add_argument("--save", action="store_true", help="write raw records to results/<run_id>/")
     return ap
 
@@ -85,7 +96,9 @@ def main(argv=None) -> int:
     records = run_matrix(
         tasks, args.arms, root=args.target, db_path=args.db,
         endpoint=endpoint, reps=args.reps,
-        agent_kwargs={"max_turns": args.max_turns},
+        agent_kwargs={"max_turns": args.max_turns,
+                      "obs_char_cap": args.obs_char_cap,
+                      "temperature": args.temperature},
     )
 
     meta = {"model": args.model, "arms": args.arms, "reps": args.reps,

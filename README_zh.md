@@ -52,7 +52,7 @@ Remy 不追求全自动化或多智能体协作；非只读类技能需要用户
 
 - **系统提示词**（`CLAUDE.md`、`style.md`、输出风格定义）规定了工程原则、沟通约束和禁止行为，构成会话启动时加载的静态行为基线。
 - **运行时钩子**（hooks）在 Claude Code 事件上自动触发——每次工具调用前、每条用户消息发送时、以及会话生命周期的关键节点。它们按事件上下文注入短提醒，检查部分任务包、路径和代理条件，在读取时追加调用关系并维护项目快照。辅助钩子不批准调用；运行时检查与模型遵循的文字规则具有不同边界。
-- **MCP 服务器**（`remy-cc mcp`，由 Rust 二进制承载；Python oracle 保留在 `remy-src/index_mcp_server.py` 供开发期差分测试）是基于 stdio 的 Model Context Protocol 服务器，会话启动时自动拉起。暴露 13 个代码智能查询 tool（`query_symbol`、`query_symbol_summary`、`query_file_summary`、`query_callers`、`query_callees`、`query_impact`、`query_patterns`、`query_search`、`query_flow`、`query_cluster_summary`、`query_cluster_files`、`query_navigate`、`query_dependencies`），使 Claude 可直接访问语义代码图，无需启动子进程。注入系统固定使用 MCP Minimal 视图：集群概览加 MCP 工具指引，详情按需查询。
+- **MCP 服务器**（`remy-cc mcp`，由 Rust 二进制承载；Python oracle 保留在 `remy-src/index_mcp_server.py` 供开发期差分测试）是基于 stdio 的 Model Context Protocol 服务器，会话启动时自动拉起。暴露 13 个代码智能查询 tool（`query_symbol`、`query_symbol_summary`、`query_file_summary`、`query_callers`、`query_callees`、`query_impact`、`query_patterns`、`query_search`、`query_flow`、`query_cluster_summary`、`query_cluster_files`、`query_navigate`、`query_dependencies`），使 Claude 可直接访问语义代码图，无需启动子进程。注入系统固定渲染 MCP Minimal 视图：索引统计、集群地图和短查询入口；会话已连接时，详情按需查询。
 - **技能**（skills）是需要手动调用的斜杠命令（`/remy-plan`、`/remy-patch`、`/remy-audit` 等），用于执行结构化的多步骤开发任务。每个技能都定义了明确的输入、输出和停止条件。
 
 这四层之间存在设计上的耦合。钩子负责维护技能所依赖的上下文——文件树、语义代码索引、会话历史都通过生命周期事件自动更新。MCP 服务器与钩子共享 SQLite 数据库（`logic_index.db`，WAL 模式并发读）。反过来，技能产出的工件（任务包、变更日志、审计报告）也会被钩子在工具调用时校验。例如，`/remy-patch` 按任务包变更提案限制自身流程范围，而 `pre_tool_guard` 只检查部分证据引用，不执行逐文件授权白名单。原生 Markdown 计划不会自动转换为任务包。现有整工具 allow 规则保留；任务包存在或权限允许均不证明用户已授权。
@@ -79,13 +79,19 @@ Remy 不追求全自动化或多智能体协作；非只读类技能需要用户
 | :--- | :--- | :--- |
 | 协议注入 | 每次用户消息；压缩后会话重建 | 注入简要规则，对抗长对话中的指令衰减与压缩后的约束丢失 |
 | 工具前置检查 | 部分工具调用前 | 保留输入，检查任务包引用、项目外写目标及 general-purpose 代理启动；提醒 cwd 差异，不自动换目录；辅助上下文不批准调用 |
-| 逻辑富化 | Read/Grep/Glob 执行前 | 消费脏文件条目进行增量重解析；追加目标文件的调用者/被调用者关系和架构层信息（需要逻辑索引） |
-| 脏文件追踪 | Edit/Write 执行后 | 记录被修改的文件路径，供下次 Read 时增量更新逻辑索引 |
+| 逻辑富化 | Read/Grep/Glob 执行前 | 直读逻辑索引提供调用关系；经 IPC 协调相关扫描作业但不等待完成，在可用时报告观察到的作业新鲜度。`Read` 声明了可用 `limit` 时正文收窄到与该区段重叠的符号；其他工具及不可用的声明仍按文件级概览回答 |
+| 脏文件追踪 | Edit/Write 执行后 | 经 IPC 向 daemon 提交被修改路径的后台增量扫描；失败输出诊断并跳过提交，不回退到本地脏文件队列 |
 | 权限闸门 | Edit/Write/Read 及 Grep/Glob 权限决策时 | 自动放行针对项目级 `.claude/` 系统工件（temp 目录、history、生成的树与索引文件）、`~/.claude/projects/<slug>/memory/` 下的项目记忆文件（搜索工具可指向 memory 目录本身）及系统临时目录内文件的 Edit/Write/Read 与 Grep/Glob（搜索）弹窗；对 `~/.claude/` 下套件部署工件（skills/output-styles/hooks）额外放行只读工具；项目 settings 前缀不由此钩子自动批准，是否询问仍由原生规则和其他扩展决定；可用 `REMY_PERMISSION_GATE` 关闭 |
 | 生命周期管理 | 会话启动/结束、上下文压缩前 | 重新生成项目树快照和语言指令文件；触发全量结构扫描以刷新符号行号和调用图；会话启动时幂等拉起常驻 daemon（已运行实例不受影响；可用 `REMY_DAEMON_AUTOSTART` 关闭）；记录会话根锚点，cwd 漂移时保持 `.claude/` 工件位置不变 |
 | 子代理语言注入 | 子代理启动时 | 向每个子代理的上下文注入配置的响应语言指令 |
 | CWD 防护 | 工作目录变化时 | cwd 偏离锚定会话根时向用户发终端提醒；工件写入始终锚定会话根 |
 | 文档注入 | 按需触发 | 将项目树、逻辑索引和时间线引用注入 `CLAUDE.md` |
+
+富化对声明了可用 `limit` 的 `Read` 回答与该区段重叠符号的邻域，其余请求仍按文件级概览回答。这里的区段指工具请求声明的范围，不是宿主实际读取的范围：声明不可用、索引跨度未知、文件内存在任何定义冲突、边 caller 无法对应任何符号，或重叠名称超过 32 个，都回退到文件级概览并说明原因。可用区段但没有已解析邻居时保留自身说明，不改用其他符号的关系，也不使用 imports 回退——后者只留给原始两方向关系为空的文件。完整 `additionalContext`（包括包装、范围摘要、新鲜度观测和省略说明）限制为 4,000 个 Unicode 标量字符。原项目规模档位、每方向条目上限及签名前缀上限保留；imports 回退采用相同展示上限，但不限制相关作业协调。稳定索引顺序不是任务相关性排名。
+
+关系保留索引证据类别，包括混合、缺失与未知证据；合成关系的 `via` 提示可省略，但须明示。这些标签用于定位，不是源码或运行时实证。截断结果不承诺完整邻居列表；过长标识被省略，不输出貌似可用的半截路径。
+
+关系正文在作业协调之后从一个 SQLite 快照读取。IPC 新鲜度只描述本次请求观察到的相关文件，不代表 daemon 全部作业，也不与正文共享原子快照。初始 daemon 连接失败时仍尝试正文，连接后的错误保持诊断与无输出路径。输出只携带上下文：hook 不声明权限决策，宿主对该次读取保持自己的权限流程。enrich 只为落在请求 `cwd` 之内的目标产出输出，而该范围内宿主本就不提示。正文和新鲜度均为空时不输出。
 
 ### MCP 服务器 [📖](remy-src/MCP_README_zh.md)
 
@@ -107,11 +113,11 @@ Remy 不追求全自动化或多智能体协作；非只读类技能需要用户
 | `query_navigate` | 按自然语言意图跨 cluster → file → symbol 排序，含相关性评分 |
 | `query_dependencies` | 文件级导入/包含关系（up/down/both）——调用图不表达的纯导入依赖 |
 
-服务器包含**索引新鲜度检测**：每个会话的首次 tool 调用时，比较存储的 `source_commit` 与当前 git HEAD（非 git 项目回退到 struct_hash 抽样）。若 >20% 的文件不一致，在 tool 响应中附加警告。
+服务器在 **MCP 进程启动时计算共享索引新鲜度警告**：比较存储的 `source_commit` 与 git HEAD，提交相同时检查已跟踪脏文件数量，无法比较提交时使用 struct_hash 抽样。警告在进程生命周期内复用，不逐查询重算；以 `Error:` 开头的结果不附此前缀，原样返回。无警告不证明索引当前一致，启动后的源码修改也不会自动产生新警告。
 
-安装时自动注册到 `~/.claude.json`，Claude Code 会话启动时自动拉起。以只读模式访问 SQLite 逻辑索引。通过 `remy-cc config` 的"MCP 服务器"分组配置参数。
+安装时自动注册到 `~/.claude.json`，Claude Code 会话启动时自动拉起。查询使用以读写标志打开的短生命周期 SQLite 连接并设置 WAL；普通事实、图和搜索查询不写入索引记录。`query_navigate` 命中可解析缓存时直接返回；缓存未命中且有候选和已配置 API key 时，可能把意图及候选索引信息发送给配置的模型服务。无 key 时使用启发式。可解析且非空的模型排名会尝试写入 `judge_cache`；写入失败不证明排名已保存。通过 `remy-cc config` 的“MCP 服务器”分组及共享模型服务配置设置参数。
 
-上下文注入系统固定使用 **MCP Minimal 模式**——仅注入集群概览和 MCP 工具使用指引（约 1 KB）。Claude 通过 `query_symbol` / `query_callers` / `query_impact` 按需查询详情。
+上下文注入系统固定渲染 **MCP Minimal 模式**，不检查 MCP 连接状态：文件/符号/集群统计、数据库 `meta.last_updated` 记录的索引时间（缺失时为 `Unknown`，不是视图生成时间），随后展示含 `label (name)` 定位信息、当前可用 short 摘要或本地化占位符的集群地图。地图之后是 `query_symbol` / `query_search` / `query_dependencies` 短入口，仅适用于已连接 MCP 的会话。详细查询指引与副作用边界由服务器 instructions 和工具 description 承担；索引摘要及推断关系用于定位，核实实现仍需读取源码。没有测量时，不承诺上下文大小、token 节省或模型行为收益。
 
 ### Skills（手动调用）
 
@@ -247,14 +253,14 @@ remy-cc install                  # 默认英文
 remy-cc install --lang zh-CN     # 简体中文
 ```
 
-源码构建同理：`cargo build --release --manifest-path remy-cc/Cargo.toml`，然后运行 `target/release/remy-cc install`。
+源码构建同理：`cargo build --release --manifest-path remy-cc/Cargo.toml`，然后运行 `remy-cc/target/release/remy-cc install`。使用本地引导脚本时，可运行 `sh install.sh --with-session-sidebar` 或 `./install.ps1 -WithSessionSidebar` 在安装时启用侧栏（需要 2.4.0 及以上发行版）。
 
 安装器执行以下操作：
 - 将嵌入的 Claude Code 工件（hooks、skills、output styles、根协议文件与被委派的 Python CLI）部署到 `~/.claude/`，并把二进制自身拷贝到 `~/.remy-cc/bin/`
 - 在 v4 manifest（`~/.remy-cc/install/manifest.json`）中以根标识（`claude` 或 `remy`）、根内相对路径和 SHA-256 记录每个受管理文件；`artifact_sha256` 记录下载资产的哈希（本地构建安装记 `null`）
 - 就地迁移 install.py 时代（v3）的安装：旧 manifest 只读取一次作为迁移输入，过时文件（含已退役的 Python shim）按 manifest 差集删除，提交后删除 v3 manifest
 - 以二进制绝对路径注册 `hook dirty` 与 `hook enrich`，并将 remy-index MCP 服务器注册到 `~/.claude.json`
-- 只合并本套件认领的 Hook 与 permission 片段到 `~/.claude/settings.json`
+- 将受管理的钩子、权限和缺少的默认值合并到 `~/.claude/settings.json`，只有主动启用侧栏才注册其加载目录。
 - 幂等重跑语义：无 journal，恢复方向向前——任意中断后重跑安装器收敛到同一状态
 - 交互模式询问语言与 PATH 注册，API 配置指向 `remy-cc config`；`--non-interactive` 跳过询问并回落已部署配置
 
@@ -262,13 +268,28 @@ remy-cc install --lang zh-CN     # 简体中文
 
 卸载支持 `--purge-state`，用于删除 `~/.remy-cc/` 引擎状态，同时保留所有项目索引。
 
+### 会话导航侧栏（预览，默认关闭）
+
+从 2.4.0 起，Remy 在 `~/.remy-cc/mods/session-sidebar` 部署[会话导航组件](mods/session-sidebar/README_zh.md)，**默认不注册**。首次安装可用 `remy-cc install --with-session-sidebar`，已安装的用户可以使用全局 `remy-cc config` 开关，或运行：
+
+```bash
+remy-cc sidebar status
+remy-cc sidebar enable
+remy-cc sidebar disable
+```
+
+切换后重启 Claude Code。在支持 mod 的全屏终端中打开“请求导航”，可浏览当前分支最近一次压缩后的请求并点击定位。组件打开时和打开期间刷新时读取本地当前会话文件，不向模型发送历史，不另建历史缓存。安装器绑定探测到的 Python 3.10+ 解释器和安装语言。开发版实屏对照使用 Claude Code 2.1.352；套件最低版本不代表侧栏的兼容下限。
+
+启用时向用户配置的 `env.CLAUDE_CODE_PLUGIN_DIRS` 追加受管理路径；关闭或卸载只移除认领的条目，重装和升级保留已启用状态。若已有同名个人版，可继续使用原版，或自行移除其注册后再启用随包版本，不要同时加载。`status` 报告安装及注册状态，不代表当前终端已实际加载。
+
 ### 二进制命令面
 
 自 v2.0.0 起 `remy-cc` 二进制是唯一安装器（`install.py` 已退役）；引导脚本下载发布资产、强制校验 sha256 后调用它完成安装：
 
 | 二进制命令 | 说明 |
 | :--- | :--- |
-| `remy-cc install [--lang en\|zh-CN] [--non-interactive]` | 幂等自安装：部署嵌入的 Claude Code 工件与二进制自身、合并 settings、注册 MCP，并把 v3 manifest 迁移到 v4 契约（schema 4、Rust 单 owner、`artifact_sha256`、无 `hook_mode`） |
+| `remy-cc sidebar status\|enable\|disable` | 查看或切换全局会话导航侧栏的注册，返回 JSON。 |
+| `remy-cc install [--lang en\|zh-CN] [--non-interactive] [--with-session-sidebar]` | 幂等自安装：部署嵌入的 Claude Code 工件与二进制自身、合并 settings、注册 MCP，并把 v3 manifest 迁移到 v4 契约（schema 4、Rust 单 owner、`artifact_sha256`、无 `hook_mode`） |
 | `remy-cc update` | 从最新 GitHub release 自更新：sha256 校验强制且失败硬拒绝；gh CLI 可用时机会性验证 provenance attestation；在用映像经 rename-and-replace 替换，daemon 原本运行时自动重启 |
 | `remy-cc verify` / `remy-cc uninstall [--yes] [--purge-state]` | v4 manifest 哈希对账与按 manifest 精确卸载（默认保留项目数据、用户 settings 条目与引擎状态） |
 | `remy-cc restart` / `remy-cc logs [--tail N] [--follow]` | systemctl 语义的 daemon 重启（未运行时等于 start）；daemon 日志读取 |

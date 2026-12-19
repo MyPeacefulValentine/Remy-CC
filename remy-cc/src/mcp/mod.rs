@@ -26,7 +26,10 @@ use config::McpConfig;
 const INSTRUCTIONS: &str = concat!(
     "Use this server to query code structure and call relationships in the indexed project.\n",
     "\n",
-    "Prefer these tools over Read/Grep when your goal is to understand code:\n",
+    "Prefer these tools over Read/Grep for indexed code orientation and location:\n",
+    "Index summaries and inferred relationships are navigation aids, not source evidence.\n",
+    "To verify implementation, inspect definitions, interfaces, inheritance, and decision-relevant callers in source. Locating a symbol does not verify its behavior.\n",
+    "\n",
     "- To understand a function's purpose or signature: query_symbol_summary (instead of reading the source file)\n",
     "- To understand a file's overall role and key symbols: query_file_summary (instead of reading the whole file)\n",
     "- To find who calls a function or what it calls: query_callers / query_callees (instead of grep)\n",
@@ -36,8 +39,9 @@ const INSTRUCTIONS: &str = concat!(
     "- To trace call paths between two or more symbols: query_flow (bidirectional BFS)\n",
     "- To get a subsystem-level overview: query_cluster_summary (cluster contracts, entry symbols)\n",
     "- To list a cluster's member files: query_cluster_files (optionally with short summaries)\n",
-    "- To locate work by intent (\"where do I modify auth logic\"): query_navigate (LLM-ranked clusters/files)\n",
+    "- To locate work by intent (\"where do I modify auth logic\"): query_navigate (ranked cluster/file/symbol candidates; consider the tool's model-request and cache-write conditions before calling)\n",
     "- To trace file-level import/include relations (who imports this file, what does it import): query_dependencies (instead of grepping import statements)\n",
+    "Call graphs and file import/include graphs answer different questions; pure import dependencies are not expressed by the call graph.\n",
     "\n",
     "Index summaries are stored in English. Phrase query_search text and\n",
     "query_navigate intents in English for best lexical recall.\n",
@@ -45,7 +49,10 @@ const INSTRUCTIONS: &str = concat!(
     "Do NOT use these tools when:\n",
     "- You need to read file content before making an edit (use Read instead)\n",
     "- You are reading configuration files, templates, or non-code assets\n",
-    "- The target file is not part of the project's code index",
+    "- The target file is not part of the project's code index\n",
+    "\n",
+    "The shared freshness warning is computed once at MCP process startup and reused in tool responses; queries do not recheck freshness.\n",
+    "No warning does not prove that the index is currently valid: checks can be skipped or inconclusive. Errors are returned without the warning prefix.",
 );
 
 fn default_depth() -> i64 {
@@ -339,7 +346,7 @@ impl RemyIndexServer {
 
     #[tool(
         name = "query_navigate",
-        description = "Locate work by natural-language intent over bounded cluster/file/symbol candidates. Returns top_k ranked entries with {cluster, file?, symbol?, relevance_score, rationale}. Index summaries are English; phrase the intent in English for lexical candidate recall (non-English intents fall back to cluster-level ranking)."
+        description = "Locate work by natural-language intent over bounded cluster/file/symbol candidates. Use when you need intent-based location ranking, not implementation verification. Returns top_k ranked entries with {cluster, file?, symbol?, relevance_score, rationale}. Index summaries are English; phrase the intent in English for lexical candidate recall (non-English intents fall back to cluster-level ranking). Before calling, consider these side effects: a parseable cache hit returns directly without a model request. With no parseable cache hit, available candidates, and model credentials, it may send your intent and candidate index information to the configured model service. Without credentials it uses a local heuristic; an unusable model response also falls back to that heuristic. A non-empty parseable model ranking attempts a judge_cache write; write failure is ignored, so a returned ranking does not prove the cache was saved."
     )]
     async fn query_navigate(&self, Parameters(p): Parameters<NavigateParams>) -> String {
         self.wrap(navigate::query_navigate_impl(&self.cfg, &p.intent, p.top_k).await)

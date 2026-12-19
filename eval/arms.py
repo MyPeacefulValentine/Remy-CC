@@ -243,11 +243,25 @@ def build_arm(arm: str, root: Path,
               db_path: Path | None) -> tuple[list[dict], Callable[[str, dict], str]]:
     """Return (tool_definitions, dispatch) for an arm.
 
-    arm: "A-baseline" or "B-remy".
+    arm: "A-baseline", "B-remy", "C-enrich", or "C-enrich-file".
+
+    The two enrichment arms share the baseline tool surface and differ only in
+    what they ask the hook for: a declared line range, or the file-level
+    overview that a read without one receives.
     """
     baseline = BaselineTools(root)
     if arm == "A-baseline":
         return baseline.definitions(), baseline.dispatch
+
+    if arm in ("C-enrich", "C-enrich-file"):
+        from .enrich_channel import EnrichedRead
+
+        channel = EnrichedRead(
+            root,
+            baseline.dispatch,
+            declare_range=arm == "C-enrich",
+        )
+        return baseline.definitions(), channel
 
     if arm == "B-remy":
         if not db_path:

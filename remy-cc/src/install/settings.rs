@@ -37,6 +37,8 @@ pub(crate) struct HookCommands {
 pub(crate) struct SettingsClaim {
     pub(crate) hooks: Vec<ClaimedHook>,
     pub(crate) permissions: Vec<String>,
+    // Absent in older manifests and when this installation owns no plugin path.
+    pub(crate) sidebar: Option<super::sidebar::Registration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +50,7 @@ pub(crate) struct ClaimedHook {
 
 impl SettingsClaim {
     pub(crate) fn to_value(&self) -> Value {
-        Value::Object(Map::from_iter([
+        let mut value = Value::Object(Map::from_iter([
             (
                 "hooks".to_string(),
                 Value::Array(
@@ -74,7 +76,11 @@ impl SettingsClaim {
                         .collect(),
                 ),
             ),
-        ]))
+        ]));
+        if let Some(sidebar) = &self.sidebar {
+            value["sidebar"] = serde_json::json!(sidebar);
+        }
+        value
     }
 
     pub(crate) fn from_value(value: &Value) -> Result<Self, InstallError> {
@@ -90,6 +96,12 @@ impl SettingsClaim {
             .and_then(Value::as_array)
             .ok_or_else(|| InstallError::metadata("invalid manifest settings_claim"))?;
         let mut claim = SettingsClaim::default();
+        if let Some(value) = object.get("sidebar") {
+            claim.sidebar = Some(
+                serde_json::from_value(value.clone())
+                    .map_err(|_| InstallError::metadata("invalid sidebar registration"))?,
+            );
+        }
         for hook in hooks {
             let entry = hook
                 .as_object()
@@ -878,10 +890,7 @@ mod tests {
 
     #[test]
     fn remove_claim_tolerates_missing_permissions_section() {
-        let claim = SettingsClaim {
-            hooks: Vec::new(),
-            permissions: Vec::new(),
-        };
+        let claim = SettingsClaim::default();
         let cleaned = remove_settings_claim_lenient(&json!({"env": {}}), &claim);
         assert_eq!(cleaned, json!({"env": {}}));
     }

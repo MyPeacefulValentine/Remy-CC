@@ -38,7 +38,7 @@ Python 服务器（`index_mcp_server.py`，FastMCP）作为 H.4 差分套（`tes
                                                      └──────────────────────────┘
 ```
 
-**数据流向**：Rust `remy-cc scan` 扫描器（Python `struct_scan.py` 仅作为 oracle 与测试的开发期工具保留）在项目扫描锁保护下向 `logic_index.db` 写入符号、边和模式。MCP 服务器为每次查询打开短生命周期只读连接（WAL + `busy_timeout=3000`，无写路径——INV-R2）；MCP 读取可与当前写入者并发。查询语义按 H.4 基线（`docs/MCP_RUST_PARITY_BASELINE_zh.md`）自 Python owner 模块逐字节迁移。
+**数据流向**：Rust `remy-cc scan` 扫描器（Python `struct_scan.py` 仅作为 oracle 与测试的开发期工具保留）在项目扫描锁保护下向 `logic_index.db` 写入符号、边和模式。MCP 服务器为每次查询打开带读写标志的短生命周期连接（WAL + `busy_timeout=3000`）；普通事实、图和搜索查询不写入索引记录，WAL 允许读取与当前写入者并发。`query_navigate` 可调用配置的模型服务，并尝试把可解析且非空的模型排名缓存到 `judge_cache`，不是只读工具。查询渲染平价受 H.4 基线（`docs/MCP_RUST_PARITY_BASELINE_zh.md`）范围约束，不是所有工具无副作用的保证。
 
 ## 启动与注册
 
@@ -67,6 +67,8 @@ Python 服务器（`index_mcp_server.py`，FastMCP）作为 H.4 差分套（`tes
 4. **`serve(stdio())`**：启动 tokio runtime，开始接收 JSON-RPC 请求。
 
 ## 工具参考
+
+服务器的 `initialize.instructions` 承担跨工具选择指引；`tools/list` 暴露全部 13 个已注册工具及其 description 和输入 schema。符号/文件/集群摘要用于了解职责，`query_symbol` 或 `query_search` 用于定位定义，callers/callees/impact/flow 用于调用关系，`query_dependencies` 用于文件级导入/包含关系。调用图不替代导入图。索引摘要为英文，建议使用英文检索文本与导航意图。工具适用于已索引代码，不适用于配置、模板或其他非索引资产。编辑或核实实现前应读取源码；摘要和推断边是索引材料，不是源码实证。
 
 ### query_symbol
 
@@ -362,8 +364,17 @@ search results for 'parse_file' (2 results, matched via union)
 以 `any` 语义经 P1.3 确定性通道执行：symbol 候选来自 exact/prefix/BM25 并集
 （单词意图在确定性通道全空时追加 fuzzy 通道），file/cluster 候选来自投影行
 的加权 BM25 查询（名称、路径词、路径与摘要列）。每层候选受配额参数约束；
-只为入选候选读取摘要并发送给 LLM。symbol 候选携带所属 file 与 cluster，
-file 候选携带所属 cluster，逐层下钻不出现孤儿。
+只为入选候选读取摘要以供排序。symbol 候选携带所属 file 与 cluster，
+file 候选携带所属 cluster，供逐层下钻。
+
+**调用前须知**：命中可解析的 `judge_cache` 缓存时直接返回，不请求模型。
+缓存未命中、有候选且已配置非空 `REMY_LLM_API_KEY` 时，查询可能把意图、候选
+kind、cluster、file/symbol 位置及 short 摘要发送到 `REMY_LLM_BASE_URL`
+配置的模型服务。词法候选为空且有 key 和集群时，候选改为全部集群摘要
+（该回退不受每层词法候选配额约束）。无 key 时使用启发式；无可用候选时
+返回无匹配/无索引结果，不请求排名。可解析且非空的模型排名会尝试
+`INSERT OR REPLACE` 写入 `judge_cache`。实现忽略写入结果，因此返回排名
+不证明缓存已成功保存。
 
 | 参数 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -373,9 +384,9 @@ file 候选携带所属 cluster，逐层下钻不出现孤儿。
 输出头部的 `source=` 标签报告实际路径：`llm`（候选 prompt 经 LLM 排序）、
 `llm-cluster-only`（词法候选为空——例如非英文意图——降级为全部 cluster 短摘要
 排序）、`heuristic`（未配置 LLM；按候选确定性顺序输出）、`heuristic-fallback`
-（LLM 响应不可解析）、`cache`。排序结果缓存在 `judge_cache`，键由规范化意图、
-`top_k`、候选 `(node_ref, content_hash)` 序列与 prompt 模板版本派生——与候选
-无关的摘要写入不再使缓存失效。
+（模型请求失败或未返回可解析排名）、`cache`。缓存键由规范化意图、
+`top_k`、候选 `(kind, node_ref, content_hash)` 序列与 prompt 模板版本派生——
+与候选无关的摘要写入不再使缓存失效。
 
 **输出示例：**
 ```
@@ -477,7 +488,12 @@ Python运行时参数保存在`~/.claude/remy-config.json`，项目覆盖保存�
   └────────────────┘          └────────────┘
 ```
 
-当生成警告时，前置到每个 tool 响应中：
+警告只在 MCP 进程启动时计算一次，此后原样复用。除以 `Error:` 开头的结果
+原样返回外，警告前置到 tool 响应中。无警告不证明索引当前一致：数据库缺失
+或不可读、检查不可用、抽样未超过阈值等也可能不产生警告。启动期探测不会在
+后续编辑之后重新检查文件。
+
+附加警告的响应示例：
 
 ```
 [Warning: index built at commit a1b2c3d4, current HEAD is e5f6g7h8. Run /remy-index to rebuild.]
@@ -490,9 +506,22 @@ symbols matching 'parse_file' (1 results)
 
 ## MCP Minimal 模式
 
-当 MCP 服务器运行时，上下文注入系统（`injector.py`）从注入完整逻辑树（~40 KB 的符号签名和摘要）切换为最小载荷（~1 KB）：
-- 集群概览表（集群名、文件数、入口文件）
-- MCP 工具使用指引（何时使用哪个工具）
+上下文注入系统（`injector.py`）固定渲染 MCP Minimal，不检查会话是否已连接
+MCP 服务器。正常路径下，`.claude/logic_tree_view.md` 包含：
+- 数据库 `meta.last_updated` 记录的索引时间（缺失时为 `Unknown`），不是视图
+  生成时间，也不证明新鲜度。
+- 文件、符号和集群数量。
+- 有集群时展示集群地图：`label (name)` 定位信息（无 label 时仅 name）、文件
+  数量、当前可用 short 摘要或本地化占位符。
+- 地图之后的短查询入口：`query_symbol`、`query_search`、`query_dependencies`，
+  以会话已连接为使用条件。
+
+双语模板是短入口，不是完整工具目录；13 个工具仍由 Rust 注册并在上文记录。
+详细选择指引和副作用说明属于服务器 instructions 与工具 description。核实
+实现应读取源码，索引地图不证明 MCP 可用或当前源码一致。模板缺失、不可读或
+JSON 损坏时，保持仅提示提前返回的路径，不展示统计和集群地图。无数据库与空
+数据库的处理保持不变。没有测量时，此处不承诺载荷大小、token 节省、性能或
+模型行为收益。
 
 ## 故障排查
 
@@ -503,8 +532,8 @@ symbols matching 'parse_file' (1 results)
 ### 修改代码后结果过时
 
 索引基于快照构建。若上次扫描后修改了源文件：
-1. 新鲜度警告会出现（若 >20% 文件不同）。
-2. 运行 `/remy-index` 重建，或等待下次 SessionStart 自动扫描。
+1. 读取当前源码核实受影响的实现；正在运行的 MCP 进程复用启动期警告，不会自动追加新警告。
+2. 运行 `/remy-index` 重建，或等待下次 SessionStart 自动扫描。重建不改变运行中 MCP 进程已保存的警告；新进程会计算自身的启动期警告。
 
 ### MCP 服务器未启动
 
@@ -548,7 +577,7 @@ Python oracle 对应模块（`index_mcp_server.py` + `index_mcp_common/facts/gra
 
 **INV-3**：当结果以 `Error:` 开头时，`with_freshness(result)` 跳过警告前缀——错误消息原样返回（`common.rs`）。
 
-**INV-4**：每次查询打开短生命周期 rusqlite 连接（WAL + `busy_timeout=3000`），从不写入——读路径不进 daemon 写拓扑（INV-R2）。
+**INV-4**：每次查询打开带读写标志的短生命周期 rusqlite 连接（WAL + `busy_timeout=3000`）。普通事实、图和搜索查询不写入索引记录；`query_navigate` 可在进程内请求模型，并尝试把可解析且非空的模型排名写入 `judge_cache`。缓存命中和无 key 的启发式结果不进入该写路径。缓存写入失败不表示已成功保存。
 
 历史 oracle 约束：Python FastMCP oracle 额外禁止 tool handler 内的 subprocess 调用（Windows ProactorEventLoop 死锁——见故障排查）。
 
@@ -558,7 +587,7 @@ Python oracle 对应模块（`index_mcp_server.py` + `index_mcp_common/facts/gra
 2. 在 `mod.rs` 注册：`Params` 结构体（serde 默认值 + schemars）+ 以 `self.wrap(...)` 包装 impl 的 `#[tool]` 方法 + INSTRUCTIONS 增一行。
 3. 按 `docs/MCP_RUST_PARITY_BASELINE_zh.md` §4.2 裁定验证面：有 Python oracle 臂的 tool 入差分矩阵；Rust 单实现 tool 建专项套（参照 `tests/test_mcp_dependencies.py`）并加入 parity 的 `RUST_ONLY_TOOLS` 白名单。
 4. 权限已被 `settings.example.json` 的 `mcp__remy-index__*` 通配符覆盖。
-5. 同步注册面：本 README（+英文版）、两个项目 README、工作区 `CLAUDE.md` 工具计数、`hooks/doc_manager/mcp_minimal_template.json`、`docs/TESTING.md`（+_zh）。
+5. 同步注册面：本 README（+英文版）、两个项目 README、工作区 `CLAUDE.md` 工具计数、`docs/TESTING.md`（+_zh）。`hooks/doc_manager/mcp_minimal_template.json` 仅保存双语短查询入口，不是完整注册目录；仅在这些入口本身需要变化时更新模板。
 
 ### 边置信度层级
 

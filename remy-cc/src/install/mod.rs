@@ -15,6 +15,7 @@ pub(crate) mod ops;
 pub(crate) mod pending;
 pub(crate) mod pyprobe;
 pub(crate) mod settings;
+pub(crate) mod sidebar;
 pub(crate) mod storage;
 pub(crate) mod update;
 pub(crate) mod util;
@@ -123,7 +124,11 @@ fn user_home() -> Result<PathBuf, String> {
 
 /// `remy-cc install` entry: interactive resolution, the core operation, and
 /// the post-install PATH/config surfaces.
-pub(crate) fn run_install(language: Option<String>, non_interactive: bool) -> ExitCode {
+pub(crate) fn run_install(
+    language: Option<String>,
+    non_interactive: bool,
+    with_session_sidebar: bool,
+) -> ExitCode {
     let roots = match resolve_roots() {
         Ok(roots) => roots,
         Err(message) => {
@@ -144,6 +149,7 @@ pub(crate) fn run_install(language: Option<String>, non_interactive: bool) -> Ex
         claude_root: roots.claude_root.clone(),
         remy_root: roots.remy_root.clone(),
         language: language.clone(),
+        with_session_sidebar,
         suite_version: env!("CARGO_PKG_VERSION").to_string(),
         source_binary,
         python: pyprobe::probe(),
@@ -170,6 +176,9 @@ pub(crate) fn run_install(language: Option<String>, non_interactive: bool) -> Ex
             }
             interact::register_path(&roots.remy_root.join(BIN_DIR), non_interactive);
             interact::print_config_guidance(&language);
+            if with_session_sidebar && !report.post_commit_failed {
+                println!("  [i] Session Sidebar (Preview): restart Claude Code to load it.");
+            }
             if report.post_commit_failed {
                 eprintln!("remy-cc install: committed but post-install configuration failed");
                 ExitCode::from(1)

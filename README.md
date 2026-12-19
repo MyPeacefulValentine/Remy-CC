@@ -52,7 +52,7 @@ The system is built on four coordinated layers:
 
 - **System prompts** (`CLAUDE.md`, `style.md`, output styles) define engineering principles, communication constraints, and prohibited behaviors. They form the static behavioral baseline, loaded at session start.
 - **Runtime hooks** fire automatically on Claude Code events — before every tool call, on every user message, and at session lifecycle boundaries. They inject short reminders using event context, check selected packet/path/agent conditions, enrich file reads, and maintain project snapshots. Auxiliary hooks do not approve tool calls; runtime enforcement and model-followed instructions have different boundaries.
-- **MCP server** (`remy-cc mcp`, hosted by the Rust binary; the Python oracle lives at `remy-src/index_mcp_server.py` for development-time differential testing) is a stdio-based Model Context Protocol server launched automatically at session start. It exposes 13 code intelligence query tools (`query_symbol`, `query_symbol_summary`, `query_file_summary`, `query_callers`, `query_callees`, `query_impact`, `query_patterns`, `query_search`, `query_flow`, `query_cluster_summary`, `query_cluster_files`, `query_navigate`, `query_dependencies`), giving Claude direct access to the semantic code graph without subprocess overhead. The injection system uses the MCP Minimal view: a cluster overview plus MCP tool usage hints, with details queried on demand.
+- **MCP server** (`remy-cc mcp`, hosted by the Rust binary; the Python oracle lives at `remy-src/index_mcp_server.py` for development-time differential testing) is a stdio-based Model Context Protocol server launched automatically at session start. It exposes 13 code intelligence query tools (`query_symbol`, `query_symbol_summary`, `query_file_summary`, `query_callers`, `query_callees`, `query_impact`, `query_patterns`, `query_search`, `query_flow`, `query_cluster_summary`, `query_cluster_files`, `query_navigate`, `query_dependencies`), giving Claude direct access to the semantic code graph without subprocess overhead. The injection system always renders the MCP Minimal view: index statistics, a cluster map, and a short query entry, with details queried on demand when the session is connected.
 - **Skills** are slash commands (`/remy-plan`, `/remy-patch`, `/remy-audit`, etc.) that you invoke manually to execute structured, multi-step development tasks. Each skill defines its own workflow with explicit inputs, outputs, and stop conditions.
 
 These layers are coupled by design. Hooks maintain the context that skills depend on — file tree, semantic code index, and session history are all updated automatically through lifecycle events. The MCP server and hooks share the SQLite database (`logic_index.db`) with WAL-mode concurrency. Skills produce artifacts (task packets, changelogs, audit reports) that hooks validate at tool-call time. For example, `/remy-patch` uses a packet's proposed changes as its workflow scope, while `pre_tool_guard` checks selected evidence references, not a per-file authorization allowlist. Native Markdown plans do not automatically become packets. Existing whole-tool allow rules remain; neither packet presence nor permission allowance proves user authorization.
@@ -81,13 +81,19 @@ separate verification.
 | :--- | :--- | :--- |
 | Protocol Enforcer | Every user message; session restart after compaction | Re-injects concise rules to counteract instruction decay in long conversations and after context compaction |
 | Pre-Tool Guard | Before selected tool calls | Preserves input; checks packet references, outside-project write targets and general-purpose agent requests; reports cwd drift without automatically changing directories; auxiliary context does not approve calls |
-| Logic Enrichment | Before Read/Grep/Glob | Consumes dirty file entries for incremental re-parsing; appends caller/callee relationships and architecture layer for the target file (requires logic index) |
-| Dirty File Tracker | After Edit/Write | Records modified file paths for incremental logic index updates on the next Read |
+| Logic Enrichment | Before Read/Grep/Glob | Reads the logic index directly for indexed caller/callee context; coordinates related scan jobs over IPC without waiting for them, and reports observed job freshness when available. A `Read` that declares a usable `limit` narrows the body to the symbols overlapping that span; every other tool and every unusable declaration keeps the file-level overview |
+| Dirty File Tracker | After Edit/Write | Submits the modified path to the daemon for a background incremental scan over IPC; failure emits a diagnostic and skips the submission, without a local dirty-queue fallback |
 | Permission Gate | On Edit/Write/Read and Grep/Glob permission prompts | Auto-approves Edit/Write/Read and Grep/Glob (search) prompts targeting project-level `.claude/` system artifacts (temp dirs, history, generated trees and indexes), per-project auto-memory files under `~/.claude/projects/<slug>/memory/` (search may target the memory directory itself), and files inside the system temporary directory; read-only tools are additionally approved for suite-deployed files under `~/.claude/` skills/output-styles/hooks; project settings prefixes receive no automatic approval from this hook; native rules and other extensions still determine prompting; disable via `REMY_PERMISSION_GATE` |
 | Lifecycle Manager | Session start/end, pre-compaction | Regenerates the project tree snapshot and language directive; triggers full structural scan to refresh symbol line numbers and call graph; idempotently starts the resident daemon at session start (an already-running instance is left untouched; disable via `REMY_DAEMON_AUTOSTART`); records the session root anchor that keeps `.claude/` artifacts in place when the cwd drifts |
 | Subagent Language Injector | On subagent start | Injects the configured response language directive into every subagent's context |
 | Cwd Guard | On working-directory change | Notifies the user when the cwd drifts away from the anchored session root; artifact writes stay anchored regardless |
 | Document Injector | On demand | Injects project tree, logic index, and timeline references into `CLAUDE.md` |
+
+Enrichment answers a `Read` that declares a usable `limit` with the neighborhood of the symbols overlapping that span, and answers everything else at file scope. The span is the one the tool request declares, not the range the host actually read: an unreadable or unusable declaration, an unknown index span, any conflicting definition in the file, an edge caller that matches no symbol, or more than 32 overlapping names each fall back to the file-level overview and say so. A usable span with no resolved neighbors keeps its own explanation instead of borrowing another symbol's relations or the import fallback, which stays reserved for files whose raw relations are empty. Its complete `additionalContext`, including the wrapper, the range summary, freshness observations, and omission notices, is limited to 4,000 Unicode scalar values. The existing project-size tiers, per-direction entry caps, and signature-prefix limit remain; import fallback uses the same display cap without limiting related-job coordination. Stable index ordering is not task-relevance ranking.
+
+Relationships retain their index provenance categories, including mixed, missing, and unknown evidence; synthesized `via` hints may be omitted with an explicit notice. These labels are navigation aids, not source or runtime verification. Truncated output does not claim a complete neighbor list; an oversized identifier is omitted rather than presented as a usable partial path.
+
+The relationship body is read from one SQLite snapshot after job coordination. IPC freshness describes the related files observed for this request, not all daemon jobs or an atomic snapshot shared with the body. If the initial daemon connection fails, the body is still attempted; errors after connection retain the diagnostic/no-output path. Output is context only: the hook states no permission decision, so the host keeps its own permission flow for the Read. Enrichment produces output only for a target inside the request's `cwd`, where the host already reads without a prompt. An empty body and freshness produce no output.
 
 ### MCP Server [📖](remy-src/MCP_README.md)
 
@@ -109,11 +115,11 @@ The `remy-index` MCP server exposes 13 query tools over the Model Context Protoc
 | `query_navigate` | Intent-driven navigation across cluster → file → symbol with relevance scoring |
 | `query_dependencies` | File-level import/include relations (up/down/both) — pure import dependencies the call graph does not express |
 
-The server includes **index staleness detection**: on the first tool call each session, it compares the stored `source_commit` against the current git HEAD (or falls back to struct_hash sampling for non-git projects). If >20% of files differ, a warning is prepended to tool responses.
+The server computes a shared **index staleness warning at MCP process startup**, using stored `source_commit` versus git HEAD, tracked dirty-file counts when commits match, or struct_hash sampling when commit comparison is unavailable. The warning is reused for the process lifetime, not recomputed on each query; results starting with `Error:` are returned without that prefix. No warning does not prove current index consistency, and edits after startup do not automatically produce a new warning.
 
-The server is registered in `~/.claude.json` during installation and launched automatically by Claude Code at session start. It reads from the SQLite logic index (`logic_index.db`) in read-only mode. Configure via the "MCP Server" group in `remy-cc config`.
+The server is registered in `~/.claude.json` during installation and launched automatically by Claude Code at session start. Queries use short-lived SQLite connections opened with read/write flags and WAL; ordinary fact/graph/search queries do not write indexed records. `query_navigate` returns a parseable cache hit directly; on a cache miss with candidates and a configured API key, it may send the intent and candidate index information to the configured model service. Without a key it uses heuristics. A parseable nonempty model ranking attempts a `judge_cache` write; write failure does not establish that the ranking was saved. Configure via the "MCP Server" group in `remy-cc config` and the shared model-service settings.
 
-The context injection system always uses **MCP Minimal mode** — injecting only a cluster overview and MCP tool usage hints (~1 KB). Claude uses `query_symbol` / `query_callers` / `query_impact` on demand for detailed analysis.
+The context injection system always renders **MCP Minimal mode**, without checking MCP connection state: file/symbol/cluster counts, the index timestamp from database `meta.last_updated` (`Unknown` when absent, not the view generation time), then a cluster map with `label (name)` locators and currently usable short summaries or localized placeholders. A short `query_symbol` / `query_search` / `query_dependencies` entry follows the map and applies only to sessions already connected to MCP. Server instructions and tool descriptions carry the detailed query guidance and side-effect boundaries; index summaries and inferred relationships help locate code, but implementation verification requires reading source. No context-size, token-saving, or model-behavior benefit is claimed without measurement.
 
 ### Skills (User-Invoked)
 
@@ -249,14 +255,14 @@ remy-cc install                  # English (default)
 remy-cc install --lang zh-CN     # Simplified Chinese
 ```
 
-A source build works the same way: `cargo build --release --manifest-path remy-cc/Cargo.toml`, then run `target/release/remy-cc install`.
+A source build works the same way: `cargo build --release --manifest-path remy-cc/Cargo.toml`, then run `remy-cc/target/release/remy-cc install`. When running a local bootstrap script, `sh install.sh --with-session-sidebar` or `./install.ps1 -WithSessionSidebar` opts in at install time (requires a 2.4.0+ release).
 
 The installer:
 - Deploys the embedded Claude Code artifacts (hooks, skills, output styles, root protocol files, and the delegated Python CLI) under `~/.claude/`, and copies itself into `~/.remy-cc/bin/`
 - Records every managed file as a root identifier (`claude` or `remy`), a root-relative path, and a SHA-256 digest in the v4 manifest at `~/.remy-cc/install/manifest.json`; `artifact_sha256` records the downloaded release asset hash (`null` for local builds)
 - Migrates an install.py-era (v3) installation in place: the old manifest is read once as migration input, obsolete files — the retired Python shim included — are removed by manifest diff, and the v3 manifest is deleted after commit
 - Registers `hook dirty` and `hook enrich` and the remy-index MCP server (`~/.claude.json`) against the absolute binary path
-- Merges only owned hook and permission fragments into `~/.claude/settings.json`
+- Merges managed hooks, permissions and defaults into `~/.claude/settings.json`. The sidebar's directory is registered only on opt-in.
 - Runs with idempotent-rerun semantics: no journal, recovery direction is forward — rerunning the installer after an interruption converges to the same state
 - Prompts for language and PATH registration in interactive mode and points at `remy-cc config` for API configuration; `--non-interactive` skips prompts and falls back to the deployed configuration
 
@@ -264,13 +270,28 @@ The installer:
 
 Uninstall accepts `--purge-state` to remove `~/.remy-cc/` engine state while preserving every project index.
 
+### Session Sidebar (Preview, off by default)
+
+Remy 2.4.0 bundles the [session navigation mod](mods/session-sidebar/README.md) under `~/.remy-cc/mods/session-sidebar`. It is **not registered by default**. Use `remy-cc install --with-session-sidebar` on first install, or use the global `remy-cc config` switch or the following commands later:
+
+```bash
+remy-cc sidebar status
+remy-cc sidebar enable
+remy-cc sidebar disable
+```
+
+Restart Claude Code after changing the switch. In a compatible fullscreen terminal, open the navigation pane to browse requests in the current branch since the latest compaction. The mod reads the current local transcript on open and on refresh while the pane is open. It does not send the transcript to a model or maintain a separate history cache. The installer binds the detected Python 3.10+ interpreter and the installation language. The development build was exercised with Claude Code 2.1.352; the suite's minimum version does not guarantee support for mod hooks.
+
+Enabling appends the managed path to `env.CLAUDE_CODE_PLUGIN_DIRS` in user settings. Disable or uninstall removes only the claimed entry. Reinstall and update retain an active registration. If an existing copy is configured, keep it or remove its registration yourself before opting in; do not load both. `status` reports the installation and registration, not the state of a running terminal.
+
 ### Binary command surface
 
 Since v2.0.0 the `remy-cc` binary is the only installer (`install.py` is retired); the bootstrap scripts download the release asset, enforce its sha256 checksum, and hand over to it:
 
 | Binary command | Description |
 | :--- | :--- |
-| `remy-cc install [--lang en\|zh-CN] [--non-interactive]` | Idempotent self-install: deploys the embedded Claude Code artifacts and this binary, merges settings, registers MCP, and migrates a v3 manifest to the v4 contract (schema 4, Rust single owner, `artifact_sha256`, no `hook_mode`) |
+| `remy-cc sidebar status\|enable\|disable` | Inspect or change the global Session Sidebar registration. Returns JSON. |
+| `remy-cc install [--lang en\|zh-CN] [--non-interactive] [--with-session-sidebar]` | Idempotent self-install: deploys the embedded Claude Code artifacts and this binary, merges settings, registers MCP, and migrates a v3 manifest to the v4 contract (schema 4, Rust single owner, `artifact_sha256`, no `hook_mode`) |
 | `remy-cc update` | Self-update from the latest GitHub release: sha256 verification is mandatory and hard-rejects; provenance attestation is verified opportunistically when the gh CLI is present; the running image is replaced via rename-and-replace and the daemon is restarted when one was running |
 | `remy-cc verify` / `remy-cc uninstall [--yes] [--purge-state]` | v4 manifest hash reconciliation and precise removal (project data, user settings entries, and engine state are preserved by default) |
 | `remy-cc restart` / `remy-cc logs [--tail N] [--follow]` | systemctl-style daemon restart (equals start when stopped); daemon log access |

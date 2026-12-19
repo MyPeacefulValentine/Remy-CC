@@ -302,6 +302,7 @@ mod tests {
                 command: "\"/x/bin/remy-cc\" hook enrich".to_string(),
             }],
             permissions: vec!["Skill(remy-index)".to_string()],
+            sidebar: None,
         }
     }
 

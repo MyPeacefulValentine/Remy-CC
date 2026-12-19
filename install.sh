@@ -6,10 +6,11 @@ TAG="${REMY_CC_TAG:-}"
 MODE="install"
 NON_INTERACTIVE=0
 PURGE_STATE=0
+WITH_SESSION_SIDEBAR=0
 LANG_OPT=""
 
 usage() {
-    printf 'Usage: %s [--uninstall] [--lang en|zh-CN] [--non-interactive] [--purge-state]\n' "$(basename "$0")"
+    printf 'Usage: %s [--uninstall] [--lang en|zh-CN] [--non-interactive] [--with-session-sidebar] [--purge-state]\n' "$(basename "$0")"
     printf '\n'
     printf 'Downloads the remy-cc release binary for this platform, verifies its\n'
     printf 'sha256 checksum, and hands over to `remy-cc install` (idempotent; a\n'
@@ -20,6 +21,7 @@ usage() {
     printf '  --uninstall        Remove Remy-CC via the installed binary\n'
     printf '  --lang en|zh-CN    Interface language for the deployed artifacts\n'
     printf '  --non-interactive  Skip prompts\n'
+    printf '  --with-session-sidebar  Enable Session Sidebar (Preview, v2.4.0+)\n'
     printf '  --purge-state      With --uninstall, remove user-level engine state\n'
     printf '  --help             Show this message\n'
     printf '\n'
@@ -126,6 +128,10 @@ run_install() {
         set -- "$@" --non-interactive
     fi
 
+    if [ "$WITH_SESSION_SIDEBAR" -eq 1 ]; then
+        set -- "$@" --with-session-sidebar
+    fi
+
     log '[*] Running remy-cc install ...'
     if [ "$NON_INTERACTIVE" -eq 0 ] && [ -r /dev/tty ]; then
         "$@" < /dev/tty
@@ -163,6 +169,7 @@ while [ "$#" -gt 0 ]; do
             LANG_OPT="$1"
             ;;
         --non-interactive) NON_INTERACTIVE=1 ;;
+        --with-session-sidebar) WITH_SESSION_SIDEBAR=1 ;;
         --purge-state) PURGE_STATE=1 ;;
         --help | -h) usage ;;
         *) die "Unknown option: $1. Use --help for usage." ;;
@@ -175,6 +182,7 @@ if [ "$PURGE_STATE" -eq 1 ] && [ "$MODE" != "uninstall" ]; then
 fi
 
 if [ "$MODE" = "uninstall" ]; then
+    [ "$WITH_SESSION_SIDEBAR" -eq 0 ] || die "--with-session-sidebar cannot be used with --uninstall"
     run_uninstall
 else
     run_install

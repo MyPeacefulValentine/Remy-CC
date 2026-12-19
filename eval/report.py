@@ -46,6 +46,10 @@ def aggregate(records: list) -> dict:
         c = {m: statistics.median(v) for m, v in series.items()}
         c["n_reps"] = len(recs)
         c["answer_rate"] = sum(1 for x in recs if x["predicted_n"] > 0) / len(recs)
+        # `spread` makes an unstable cell visible. A median alone reads the same
+        # whether every rep agreed or they alternated between solved and unsolved.
+        c["f1_spread"] = (min(series["f1"]), max(series["f1"]))
+        c["f1_mean"] = statistics.fmean(series["f1"])
         cell[key] = c
     return {"cell": cell, "tasks": tasks, "arms": arms, "tiers": tiers}
 
@@ -134,10 +138,10 @@ def render_terminal(records: list, meta: dict | None = None) -> str:
                      f"{_i0(gd['tokens_total']):>9}  {_n1(gd['calls']):>7}  "
                      f"{_n1(gd['turns']):>7}")
     L.append("")
-    L.append("per-task (median over reps):")
+    L.append("per-task (median over reps; 'range' is min-max of f1 across reps):")
     header = f"  {'task':<34} {'tier':<10}"
     for a in arms:
-        header += f" {a + ' f1':>13} {a + ' tok':>13}"
+        header += f" {a + ' f1':>13} {a + ' range':>13} {a + ' tok':>13}"
     if treatment:
         header += f" {'ΔF1':>7} {'Δtok':>8}"
     L.append(header)
@@ -145,8 +149,12 @@ def render_terminal(records: list, meta: dict | None = None) -> str:
         row = f"  {t:<34} {tiers[t]:<10}"
         for a in arms:
             c = cell.get((t, a))
-            row += (f" {c['f1']:>13.3f} {c['tokens_total']:>13.0f}"
-                    if c else f" {'-':>13} {'-':>13}")
+            if c:
+                lo, hi = c["f1_spread"]
+                row += (f" {c['f1']:>13.3f} {f'{lo:.2f}-{hi:.2f}':>13}"
+                        f" {c['tokens_total']:>13.0f}")
+            else:
+                row += f" {'-':>13} {'-':>13} {'-':>13}"
         if treatment:
             b, r = cell.get((t, baseline)), cell.get((t, treatment))
             if b and r:

@@ -27,6 +27,9 @@ HEARTBEAT_INTERVAL = 2
 IDLE_POLL_INTERVAL = 5
 IDLE_TIMEOUT_FLOOR = 15
 LLM_TEST_TIMEOUT = 15
+# Leave time for the CLI's bounded Python runtime probe.
+SIDEBAR_TIMEOUT = 15
+SIDEBAR_REASONS = ("", "conflict", "missing_python", "not_installed", "modified", "invalid_settings")
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
 RESET_MODES = frozenset({"none", "non_secret", "all"})
@@ -227,6 +230,43 @@ def _probe_llm(api_key, base_url, model):
         request = None
 
 
+def _sidebar_binary() -> Optional[Path]:
+    # Match Rust remy_home / resolve_roots, never the merged project snapshot.
+    # A checkout or a relative override must not run an installed CLI by accident.
+    home = os.environ.get("HOME", os.environ.get("USERPROFILE", ""))
+    claude = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path(home) / ".claude")
+    remy = os.environ.get("REMY_CC_HOME", str(Path(home) / ".remy-cc"))
+    if not Path(claude).is_absolute() or not Path(remy).is_absolute():
+        return None
+    script = Path(claude).resolve() / "remy-src" / "config_ui.py"
+    if Path(__file__).resolve() != script:
+        return None
+    binary = Path(remy).resolve() / "bin" / ("remy-cc.exe" if os.name == "nt" else "remy-cc")
+    if binary.resolve() != binary or not binary.is_file():
+        return None
+    return binary
+
+
+def _run_sidebar(enabled: Optional[bool]):
+    binary = _sidebar_binary()
+    if binary is None:
+        return None
+    action = "status" if enabled is None else ("enable" if enabled else "disable")
+    result = subprocess.run(
+        [str(binary), "sidebar", action], cwd=str(binary.parent),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=SIDEBAR_TIMEOUT, check=False,
+    )
+    if result.returncode or len(result.stdout.splitlines()) != 1:
+        return None
+    state = json.loads(result.stdout.decode("utf-8"))
+    if (not isinstance(state, dict) or set(state) != {"enabled", "available", "reason"}
+            or not isinstance(state["enabled"], bool) or not isinstance(state["available"], bool)
+            or state["reason"] not in SIDEBAR_REASONS):
+        return None
+    return state
+
+
 class ConfigHandler(http.server.BaseHTTPRequestHandler):
     timeout = 10
     html_path: ClassVar[Optional[Path]] = None
@@ -240,6 +280,7 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
     active_requests: ClassVar[int] = 0
     activity_lock: ClassVar[threading.Lock] = threading.Lock()
     test_lock: ClassVar[threading.Lock] = threading.Lock()
+    sidebar_lock: ClassVar[threading.Lock] = threading.Lock()
 
     @classmethod
     def _begin_request(cls):
@@ -342,8 +383,11 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
             self._send_json({"status": "error", "message": "incomplete_request"}, 400)
             return None
         try:
-            return json.loads(raw)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            data = json.loads(raw)
+            if data is None:  # None is the sentinel for an error already sent.
+                self._send_json({"status": "error", "message": "invalid_payload"}, 400)
+            return data
+        except (ValueError, RecursionError):
             self._send_json({"status": "error", "message": "invalid_json"}, 400)
             return None
 
@@ -522,6 +566,40 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
             api_key = ""
         return _probe_llm(api_key, data["base_url"], data["model"])
 
+    def _sidebar(self, data):
+        if self.mode != "global":
+            self._send_json({"status": "error", "message": "forbidden"}, 403)
+            return
+        if self.path == "/api/sidebar/status" and data == {}:
+            enabled = None
+        elif (self.path == "/api/sidebar" and isinstance(data, dict)
+              and set(data) == {"enabled"} and isinstance(data["enabled"], bool)):
+            enabled = data["enabled"]
+        else:
+            self._send_json({"status": "error", "message": "invalid_payload"}, 400)
+            return
+        if not ConfigHandler.sidebar_lock.acquire(blocking=False):
+            self._send_json({"status": "error", "message": "busy"}, 409)
+            return
+        ConfigHandler._begin_request()
+        try:
+            if enabled is not None:
+                # Recheck the same file and environment diagnostics as /api/config
+                # without trusting the browser's read_only flag or the file cache.
+                remy_config.load_config(self.project_root, strict=True)
+            state = _run_sidebar(enabled)
+            if state is None:
+                self._send_json({"status": "error", "message": "sidebar_unavailable"}, 503)
+            else:
+                self._send_json({"status": "ok", **state})
+        except remy_config.ConfigError:
+            self._send_json({"status": "error", "message": "read_only"}, 403)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            self._send_json({"status": "error", "message": "sidebar_unavailable"}, 503)
+        finally:
+            ConfigHandler._end_request()
+            ConfigHandler.sidebar_lock.release()
+
     def do_POST(self):
         self.close_connection = True
         if not self._valid_post_source():
@@ -529,6 +607,9 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
             return
         data = self._read_json_body()
         if data is None:
+            return
+        if self.path in ("/api/sidebar/status", "/api/sidebar"):
+            self._sidebar(data)
             return
         if self.path == "/api/save":
             ConfigHandler._begin_request()

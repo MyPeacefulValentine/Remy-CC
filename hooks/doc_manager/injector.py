@@ -243,7 +243,8 @@ def generate_logic_tree_view(cwd):
 
         meta_row = db.execute("SELECT value FROM meta WHERE key='last_updated'").fetchone()
         updated = meta_row[0] if meta_row else "Unknown"
-        output.append(f"> Last Updated: {updated}\n")
+        updated_label = "索引记录时间" if lang == "zh-CN" else "Index Recorded Time"
+        output.append(f"> {updated_label}: {updated}\n")
 
         _render_mcp_minimal(db, output, lang)
 
@@ -266,27 +267,16 @@ def _render_mcp_minimal(db, output, lang):
         with open(tpl_path, "r", encoding="utf-8") as f:
             tpl = json.load(f)
     except (OSError, json.JSONDecodeError):
-        output.append("> MCP available — use query_symbol / query_callers / query_impact")
+        output.append(
+            "> 若本会话已连接 MCP，可使用 query_symbol / query_search / query_dependencies；核实实现需要读取源码。"
+            if lang == "zh-CN" else
+            "> If this session is connected to MCP, use query_symbol / query_search / query_dependencies; read source to verify implementation."
+        )
         return
 
     lk = "zh-CN" if lang == "zh-CN" else "en"
 
     output.append(f"> Files: {file_count} | Symbols: {symbol_count} | Clusters: {len(clusters)}\n")
-    output.append(tpl["section_title"] + "\n")
-    output.append(tpl["intro"][lk] + "\n")
-
-    cols = tpl["table_header"][lk]
-    output.append(f"| {cols[0]} | {cols[1]} | {cols[2]} |")
-    output.append("| :-- | :-- | :-- |")
-    for tool in tpl["tools"]:
-        output.append(f"| {tool['scenario'][lk]} | {tool['call']} | {tool['purpose'][lk]} |")
-
-    output.append("")
-    output.append(tpl["usage_title"][lk])
-    for hint in tpl["usage_hints"][lk]:
-        output.append(f"- {hint}")
-
-    output.append("")
     if clusters:
         output.append(tpl["cluster_title"][lk] + "\n")
         cc = tpl["cluster_columns"][lk]
@@ -301,6 +291,12 @@ def _render_mcp_minimal(db, output, lang):
             output.append(f"| {locator} | {fc} | {description} |")
 
         output.append("")
+
+    output.append(tpl["entry_title"][lk] + "\n")
+    output.append(tpl["entry_intro"][lk] + "\n")
+    for entry in tpl["entry_examples"]:
+        output.append(f"- `{entry['call']}` — {entry['purpose'][lk]}")
+    output.append("\n" + tpl["entry_note"][lk])
 
 
 def remove_block(content, tag):

@@ -17,6 +17,8 @@
     "tests/tee_project_canary.py",
     "remy-src/remy_config.py",
     "remy-src/config_ui.py",
+    "mods/session-sidebar/inventory.py",
+    "mods/session-sidebar/inventory_test.py",
     "tests/test_remy_config.py",
     "tests/test_config_ui.py",
     "tests/test_lifecycle_hook.py",

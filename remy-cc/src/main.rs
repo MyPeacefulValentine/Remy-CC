@@ -100,6 +100,14 @@ enum DaemonCommand {
         /// Skip prompts; fall back to the deployed configuration
         #[arg(long)]
         non_interactive: bool,
+        /// Enable the optional session sidebar (Preview) for this user
+        #[arg(long)]
+        with_session_sidebar: bool,
+    },
+    /// Manage the bundled session sidebar (Preview); changes apply on next Claude Code start
+    Sidebar {
+        #[arg(value_enum)]
+        action: install::sidebar::Action,
     },
     /// Verify the installation: manifest hash reconciliation, settings
     /// claim, runtime descriptor, and daemon version comparison
@@ -188,9 +196,11 @@ fn main() -> ExitCode {
         DaemonCommand::Install {
             lang,
             non_interactive,
+            with_session_sidebar,
         } => {
-            return install::run_install(lang, non_interactive);
+            return install::run_install(lang, non_interactive, with_session_sidebar);
         }
+        DaemonCommand::Sidebar { action } => return install::sidebar::run(action),
         DaemonCommand::Verify => {
             return install::run_verify();
         }
@@ -261,6 +271,7 @@ fn main() -> ExitCode {
         | DaemonCommand::Scan { .. }
         | DaemonCommand::Mcp
         | DaemonCommand::Install { .. }
+        | DaemonCommand::Sidebar { .. }
         | DaemonCommand::Verify
         | DaemonCommand::Update
         | DaemonCommand::Uninstall { .. }

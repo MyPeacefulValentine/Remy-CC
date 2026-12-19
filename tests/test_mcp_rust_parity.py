@@ -258,6 +258,7 @@ class RustMcpClient:
             },
         )
         self.server_info = response["result"]["serverInfo"]
+        self.instructions = response["result"].get("instructions")
         self._notify("notifications/initialized")
 
     def _send(self, payload):
@@ -553,13 +554,149 @@ ORACLE_TOOL_NAMES = [
 RUST_ONLY_TOOLS = {"query_dependencies"}
 
 
+def test_server_instructions_metadata_contract(parity):
+    instructions = parity["client"].instructions
+    assert isinstance(instructions, str) and instructions.strip()
+    for name in ("query_symbol", "query_search", "query_dependencies", "query_navigate"):
+        assert name in instructions
+    text = " ".join(instructions.lower().split())
+    for fragment in (
+        "indexed code orientation and location",
+        "index summaries and inferred relationships",
+        "not source evidence",
+        "verify implementation",
+        "definitions, interfaces, inheritance",
+        "decision-relevant callers in source",
+        "locating a symbol does not verify its behavior",
+        "call graphs and file import/include graphs answer different questions",
+        "pure import dependencies are not expressed by the call graph",
+        "index summaries are stored in english",
+        "query_search text and query_navigate intents in english",
+        "do not use these tools when",
+        "read file content before making an edit (use read instead)",
+        "configuration files, templates, or non-code assets",
+        "target file is not part of the project's code index",
+        "shared freshness warning",
+        "computed once at mcp process startup",
+        "reused in tool responses",
+        "queries do not recheck freshness",
+        "no warning does not prove that the index is currently valid",
+        "checks can be skipped or inconclusive",
+        "errors are returned without the warning prefix",
+    ):
+        assert fragment in text, fragment
+
+
+def test_navigate_description_metadata_contract(parity):
+    tools = parity["client"].list_tools()
+    navigate = [tool for tool in tools if tool["name"] == "query_navigate"]
+    assert len(navigate) == 1
+    description = navigate[0]["description"]
+    assert isinstance(description, str) and description.strip()
+    text = " ".join(description.lower().split())
+    for fragment in (
+        "natural-language intent",
+        "bounded cluster/file/symbol candidates",
+        "intent-based location ranking, not implementation verification",
+        "top_k ranked entries",
+        "{cluster, file?, symbol?, relevance_score, rationale}",
+        "index summaries are english",
+        "intent in english for lexical candidate recall",
+        "non-english intents fall back to cluster-level ranking",
+        "before calling",
+        "parseable cache hit returns directly without a model request",
+        "no parseable cache hit, available candidates, and model credentials",
+        "may send your intent and candidate index information",
+        "configured model service",
+        "without credentials it uses a local heuristic",
+        "unusable model response also falls back to that heuristic",
+        "non-empty parseable model ranking attempts a judge_cache write",
+        "write failure is ignored",
+        "returned ranking does not prove the cache was saved",
+    ):
+        assert fragment in text, fragment
+
+
 def test_tool_listing_matches_oracle_names(parity):
     tools = parity["client"].list_tools()
     names = sorted(tool["name"] for tool in tools)
     assert names == sorted(ORACLE_TOOL_NAMES + sorted(RUST_ONLY_TOOLS))
+
+    # 固定修改前 Rust Params 定义的参数契约。
+    # 元组仅含类型时表示必需且无默认值；第二项表示默认值。
+    name_file = {"name": ("string",), "file": ("string", "")}
+    bfs = {
+        "symbol": ("string",),
+        "depth": ("integer", 2),
+        "include_ambiguous": ("boolean", False),
+        "static_only": ("boolean", False),
+    }
+    expected = {
+        "query_symbol": name_file,
+        "query_symbol_summary": name_file,
+        "query_file_summary": {"file": ("string",)},
+        "query_callers": bfs,
+        "query_callees": bfs,
+        "query_impact": {
+            "files": ("array",),
+            "depth_up": ("integer", 3),
+            "depth_down": ("integer", 3),
+            "include_ambiguous": ("boolean", False),
+            "static_only": ("boolean", False),
+        },
+        "query_patterns": {
+            "pattern_type": ("string", ""),
+            "signal_name": ("string", ""),
+            "file": ("string", ""),
+        },
+        "query_search": {
+            "text": ("string",),
+            "limit": ("integer", 10),
+            "file_hint": ("string", ""),
+            "match": ("string", "all"),
+            "language": ("string", ""),
+            "symbol_type": ("string", ""),
+            "path_hint": ("string", ""),
+        },
+        "query_flow": {
+            "symbols": ("array",),
+            "max_depth": ("integer", 15),
+            "max_visited": ("integer", 2000),
+            "static_only": ("boolean", False),
+        },
+        "query_cluster_summary": {"name": ("string", "")},
+        "query_cluster_files": {
+            "cluster": ("string",),
+            "with_summary": ("boolean", False),
+        },
+        "query_navigate": {"intent": ("string",), "top_k": ("integer", 5)},
+        "query_dependencies": {
+            "files": ("array",),
+            "direction": ("string", "both"),
+            "depth": ("integer", 2),
+        },
+    }
+    assert set(expected) == set(names)
     for tool in tools:
         schema = tool["inputSchema"]
-        assert schema.get("type") == "object"
+        assert schema.get("type") == "object", tool["name"]
+        fields = expected[tool["name"]]
+        properties = schema["properties"]
+        assert set(properties) == set(fields), tool["name"]
+        required = {name for name, contract in fields.items() if len(contract) == 1}
+        assert set(schema.get("required", [])) == required, tool["name"]
+        for name, contract in fields.items():
+            prop = properties[name]
+            label = f"{tool['name']}.{name}"
+            assert prop.get("type") == contract[0], label
+            if contract[0] == "array":
+                assert prop["items"].get("type") == "string", label
+            if len(contract) == 1:
+                assert "default" not in prop, label
+            else:
+                assert "default" in prop, label
+                assert type(prop["default"]) is type(contract[1]), label
+                assert prop["default"] == contract[1], label
 
 
 def test_byte_groups_leave_db_unchanged(parity):
