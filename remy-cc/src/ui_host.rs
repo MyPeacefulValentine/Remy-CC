@@ -66,6 +66,8 @@ pub struct UiHost {
     report_timeout: Duration,
     logger: Arc<JsonLogger>,
     instance: Mutex<Option<UiInstance>>,
+    #[cfg(test)]
+    last_spawned_pid: Mutex<Option<u32>>,
 }
 
 impl UiHost {
@@ -83,6 +85,8 @@ impl UiHost {
             report_timeout,
             logger,
             instance: Mutex::new(None),
+            #[cfg(test)]
+            last_spawned_pid: Mutex::new(None),
         }
     }
 
@@ -220,6 +224,11 @@ impl UiHost {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("cannot spawn {python}: {error}"))?;
+        #[cfg(test)]
+        {
+            // Observe the OS child even if Python has not started executing the script yet.
+            *self.last_spawned_pid.lock().unwrap() = Some(child.id());
+        }
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
@@ -468,14 +477,7 @@ sys.stdin.buffer.read()
             return;
         };
         let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("child.pid");
-        let body = format!(
-            "import os, pathlib, time\npathlib.Path({pid_file:?}).write_text(str(os.getpid()))\nwhile True:\n    time.sleep(0.1)\n",
-            pid_file = pid_file.to_str().unwrap()
-        );
-        let script = write_fake_ui(dir.path(), &body);
-        // 1s keeps the timeout short while leaving the interpreter enough
-        // startup room to write the pid file before the kill fires.
+        let script = write_fake_ui(dir.path(), "import time\ntime.sleep(60)\n");
         let host = UiHost::new(
             Some(python),
             script,
@@ -489,11 +491,11 @@ sys.stdin.buffer.read()
             _ => panic!("expected SpawnFailed"),
         }
         assert!(host.status().is_none());
-        let pid: u32 = std::fs::read_to_string(&pid_file)
-            .expect("child wrote its pid before the timeout")
-            .trim()
-            .parse()
-            .unwrap();
+        let pid = host
+            .last_spawned_pid
+            .lock()
+            .unwrap()
+            .expect("spawned child");
         assert!(!pid_is_alive(pid), "child {pid} survived the timeout kill");
     }
 
