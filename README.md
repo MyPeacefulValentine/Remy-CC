@@ -255,14 +255,14 @@ remy-cc install                  # English (default)
 remy-cc install --lang zh-CN     # Simplified Chinese
 ```
 
-A source build works the same way: `cargo build --release --manifest-path remy-cc/Cargo.toml`, then run `target/release/remy-cc install`.
+A source build works the same way: `cargo build --release --manifest-path remy-cc/Cargo.toml`, then run `remy-cc/target/release/remy-cc install`. When running a local bootstrap script, `sh install.sh --with-session-sidebar` or `./install.ps1 -WithSessionSidebar` opts in at install time (requires a 2.4.0+ release).
 
 The installer:
 - Deploys the embedded Claude Code artifacts (hooks, skills, output styles, root protocol files, and the delegated Python CLI) under `~/.claude/`, and copies itself into `~/.remy-cc/bin/`
 - Records every managed file as a root identifier (`claude` or `remy`), a root-relative path, and a SHA-256 digest in the v4 manifest at `~/.remy-cc/install/manifest.json`; `artifact_sha256` records the downloaded release asset hash (`null` for local builds)
 - Migrates an install.py-era (v3) installation in place: the old manifest is read once as migration input, obsolete files — the retired Python shim included — are removed by manifest diff, and the v3 manifest is deleted after commit
 - Registers `hook dirty` and `hook enrich` and the remy-index MCP server (`~/.claude.json`) against the absolute binary path
-- Merges only owned hook and permission fragments into `~/.claude/settings.json`
+- Merges managed hooks, permissions and defaults into `~/.claude/settings.json`. The sidebar's directory is registered only on opt-in.
 - Runs with idempotent-rerun semantics: no journal, recovery direction is forward — rerunning the installer after an interruption converges to the same state
 - Prompts for language and PATH registration in interactive mode and points at `remy-cc config` for API configuration; `--non-interactive` skips prompts and falls back to the deployed configuration
 
@@ -270,13 +270,28 @@ The installer:
 
 Uninstall accepts `--purge-state` to remove `~/.remy-cc/` engine state while preserving every project index.
 
+### Session Sidebar (Preview, off by default)
+
+Remy 2.4.0 bundles the [session navigation mod](mods/session-sidebar/README.md) under `~/.remy-cc/mods/session-sidebar`. It is **not registered by default**. Use `remy-cc install --with-session-sidebar` on first install, or use the global `remy-cc config` switch or the following commands later:
+
+```bash
+remy-cc sidebar status
+remy-cc sidebar enable
+remy-cc sidebar disable
+```
+
+Restart Claude Code after changing the switch. In a compatible fullscreen terminal, open the navigation pane to browse requests in the current branch since the latest compaction. The mod reads the current local transcript on open and on refresh while the pane is open. It does not send the transcript to a model or maintain a separate history cache. The installer binds the detected Python 3.10+ interpreter and the installation language. The development build was exercised with Claude Code 2.1.352; the suite's minimum version does not guarantee support for mod hooks.
+
+Enabling appends the managed path to `env.CLAUDE_CODE_PLUGIN_DIRS` in user settings. Disable or uninstall removes only the claimed entry. Reinstall and update retain an active registration. If an existing copy is configured, keep it or remove its registration yourself before opting in; do not load both. `status` reports the installation and registration, not the state of a running terminal.
+
 ### Binary command surface
 
 Since v2.0.0 the `remy-cc` binary is the only installer (`install.py` is retired); the bootstrap scripts download the release asset, enforce its sha256 checksum, and hand over to it:
 
 | Binary command | Description |
 | :--- | :--- |
-| `remy-cc install [--lang en\|zh-CN] [--non-interactive]` | Idempotent self-install: deploys the embedded Claude Code artifacts and this binary, merges settings, registers MCP, and migrates a v3 manifest to the v4 contract (schema 4, Rust single owner, `artifact_sha256`, no `hook_mode`) |
+| `remy-cc sidebar status\|enable\|disable` | Inspect or change the global Session Sidebar registration. Returns JSON. |
+| `remy-cc install [--lang en\|zh-CN] [--non-interactive] [--with-session-sidebar]` | Idempotent self-install: deploys the embedded Claude Code artifacts and this binary, merges settings, registers MCP, and migrates a v3 manifest to the v4 contract (schema 4, Rust single owner, `artifact_sha256`, no `hook_mode`) |
 | `remy-cc update` | Self-update from the latest GitHub release: sha256 verification is mandatory and hard-rejects; provenance attestation is verified opportunistically when the gh CLI is present; the running image is replaced via rename-and-replace and the daemon is restarted when one was running |
 | `remy-cc verify` / `remy-cc uninstall [--yes] [--purge-state]` | v4 manifest hash reconciliation and precise removal (project data, user settings entries, and engine state are preserved by default) |
 | `remy-cc restart` / `remy-cc logs [--tail N] [--follow]` | systemctl-style daemon restart (equals start when stopped); daemon log access |

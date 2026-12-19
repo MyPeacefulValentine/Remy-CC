@@ -1,5 +1,11 @@
 # Testing
 
+## Optional Session Sidebar (2.4.0)
+
+From the workspace root, run `claude plugin validate Remy-CC/mods/session-sidebar` and `claude plugin test Remy-CC/mods/session-sidebar` on a compatible development host. Run `python -I -B Remy-CC/mods/session-sidebar/inventory_test.py` with synthetic transcripts only. The host test runner checks the returned trees and callbacks, not actual terminal paint.
+
+After building, run `python -I Remy-CC/tests/release_install_probe.py --binary <release-binary>`; add `--upgrade-from <trusted-2.3.2-binary>` for an upgrade rehearsal. The probe uses fresh temporary roots, not your installed settings. It checks default-off installation, the runtime allowlist and hashes, the deployed UI adapter calling the installed CLI, repeated activation, language changes, registration preservation across reinstall, disable, opt-in and uninstall. Rust tests cover conflicting personal plugins, missing Python and file drift. An enabled v4 manifest adds `settings_claim.sidebar` for one path bound to the owning Claude settings file; old manifests without it claim no registration. If an enabled bundle needs replacement, the path is temporarily detached to keep new sessions from loading a partial update. After an interrupted replacement, rerun installation with `--with-session-sidebar` to restore it. The registration is written after ownership and removed before relinquishing ownership. After an interrupted change inspect `sidebar status` and `verify`, then explicitly enable or disable as intended. Tests do not load a real user's transcript.
+
 ## Environment
 
 Remy-CC supports Python 3.10 or newer. Install the pinned development tools with:

@@ -253,14 +253,14 @@ remy-cc install                  # 默认英文
 remy-cc install --lang zh-CN     # 简体中文
 ```
 
-源码构建同理：`cargo build --release --manifest-path remy-cc/Cargo.toml`，然后运行 `target/release/remy-cc install`。
+源码构建同理：`cargo build --release --manifest-path remy-cc/Cargo.toml`，然后运行 `remy-cc/target/release/remy-cc install`。使用本地引导脚本时，可运行 `sh install.sh --with-session-sidebar` 或 `./install.ps1 -WithSessionSidebar` 在安装时启用侧栏（需要 2.4.0 及以上发行版）。
 
 安装器执行以下操作：
 - 将嵌入的 Claude Code 工件（hooks、skills、output styles、根协议文件与被委派的 Python CLI）部署到 `~/.claude/`，并把二进制自身拷贝到 `~/.remy-cc/bin/`
 - 在 v4 manifest（`~/.remy-cc/install/manifest.json`）中以根标识（`claude` 或 `remy`）、根内相对路径和 SHA-256 记录每个受管理文件；`artifact_sha256` 记录下载资产的哈希（本地构建安装记 `null`）
 - 就地迁移 install.py 时代（v3）的安装：旧 manifest 只读取一次作为迁移输入，过时文件（含已退役的 Python shim）按 manifest 差集删除，提交后删除 v3 manifest
 - 以二进制绝对路径注册 `hook dirty` 与 `hook enrich`，并将 remy-index MCP 服务器注册到 `~/.claude.json`
-- 只合并本套件认领的 Hook 与 permission 片段到 `~/.claude/settings.json`
+- 将受管理的钩子、权限和缺少的默认值合并到 `~/.claude/settings.json`，只有主动启用侧栏才注册其加载目录。
 - 幂等重跑语义：无 journal，恢复方向向前——任意中断后重跑安装器收敛到同一状态
 - 交互模式询问语言与 PATH 注册，API 配置指向 `remy-cc config`；`--non-interactive` 跳过询问并回落已部署配置
 
@@ -268,13 +268,28 @@ remy-cc install --lang zh-CN     # 简体中文
 
 卸载支持 `--purge-state`，用于删除 `~/.remy-cc/` 引擎状态，同时保留所有项目索引。
 
+### 会话导航侧栏（预览，默认关闭）
+
+从 2.4.0 起，Remy 在 `~/.remy-cc/mods/session-sidebar` 部署[会话导航组件](mods/session-sidebar/README_zh.md)，**默认不注册**。首次安装可用 `remy-cc install --with-session-sidebar`，已安装的用户可以使用全局 `remy-cc config` 开关，或运行：
+
+```bash
+remy-cc sidebar status
+remy-cc sidebar enable
+remy-cc sidebar disable
+```
+
+切换后重启 Claude Code。在支持 mod 的全屏终端中打开“请求导航”，可浏览当前分支最近一次压缩后的请求并点击定位。组件打开时和打开期间刷新时读取本地当前会话文件，不向模型发送历史，不另建历史缓存。安装器绑定探测到的 Python 3.10+ 解释器和安装语言。开发版实屏对照使用 Claude Code 2.1.352；套件最低版本不代表侧栏的兼容下限。
+
+启用时向用户配置的 `env.CLAUDE_CODE_PLUGIN_DIRS` 追加受管理路径；关闭或卸载只移除认领的条目，重装和升级保留已启用状态。若已有同名个人版，可继续使用原版，或自行移除其注册后再启用随包版本，不要同时加载。`status` 报告安装及注册状态，不代表当前终端已实际加载。
+
 ### 二进制命令面
 
 自 v2.0.0 起 `remy-cc` 二进制是唯一安装器（`install.py` 已退役）；引导脚本下载发布资产、强制校验 sha256 后调用它完成安装：
 
 | 二进制命令 | 说明 |
 | :--- | :--- |
-| `remy-cc install [--lang en\|zh-CN] [--non-interactive]` | 幂等自安装：部署嵌入的 Claude Code 工件与二进制自身、合并 settings、注册 MCP，并把 v3 manifest 迁移到 v4 契约（schema 4、Rust 单 owner、`artifact_sha256`、无 `hook_mode`） |
+| `remy-cc sidebar status\|enable\|disable` | 查看或切换全局会话导航侧栏的注册，返回 JSON。 |
+| `remy-cc install [--lang en\|zh-CN] [--non-interactive] [--with-session-sidebar]` | 幂等自安装：部署嵌入的 Claude Code 工件与二进制自身、合并 settings、注册 MCP，并把 v3 manifest 迁移到 v4 契约（schema 4、Rust 单 owner、`artifact_sha256`、无 `hook_mode`） |
 | `remy-cc update` | 从最新 GitHub release 自更新：sha256 校验强制且失败硬拒绝；gh CLI 可用时机会性验证 provenance attestation；在用映像经 rename-and-replace 替换，daemon 原本运行时自动重启 |
 | `remy-cc verify` / `remy-cc uninstall [--yes] [--purge-state]` | v4 manifest 哈希对账与按 manifest 精确卸载（默认保留项目数据、用户 settings 条目与引擎状态） |
 | `remy-cc restart` / `remy-cc logs [--tail N] [--follow]` | systemctl 语义的 daemon 重启（未运行时等于 start）；daemon 日志读取 |

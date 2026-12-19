@@ -10,6 +10,12 @@ python -B -m pytest Remy-CC/tests/test_prompt_contracts.py Remy-CC/tests/test_pl
 
 成对案例的离线测试只检查输入和评分结构，不执行模型或自动判断回答语义。隔离安装探针在新临时 HOME 检查实际技能/模板字节、语言描述替换、manifest 和用户文件保留，不覆盖开发者真实安装。被撤出的原型文件不得残留在嵌入档案中。程序测试、安装验证与模型行为结论须分别报告。
 
+## 会话导航侧栏（2.4.0 可选组件）
+
+从工作区根运行 `claude plugin validate Remy-CC/mods/session-sidebar`、`claude plugin test Remy-CC/mods/session-sidebar`；开发宿主须支持插件测试。运行 `python -I -B Remy-CC/mods/session-sidebar/inventory_test.py` 只使用合成会话。宿主测试检查返回的组件树和回调，不等于真实终端绘制。
+
+构建后执行 `python -I Remy-CC/tests/release_install_probe.py --binary <发行二进制>`；可附加 `--upgrade-from <可信的2.3.2二进制>` 演练升级。探针使用新建的临时主目录，检查默认不注册、运行文件清单与哈希、部署后的配置界面适配器调用已安装 CLI、重复启用、切换语言、重装保留、关闭、安装时启用和卸载。Rust 测试另查个人版冲突、Python 缺失及文件变动。v4 清单的可选 `settings_claim.sidebar` 仅认领一个注册路径，并绑定到对应的 Claude 配置文件；旧清单缺此字段时不认领。更新已启用的组件文件前先临时移除加载路径，避免新会话读到更新了一半的文件。如果更新中断，用 `--with-session-sidebar` 重装恢复。启用先写归属再注册，关闭先撤注册再释放归属。切换中断后先查 `sidebar status` 和 `verify`，按意图明确启用或关闭；不使用真实用户会话做测试。
+
 ## 环境
 
 Remy-CC 支持 Python 3.10 及以上版本。使用以下命令安装固定版本的开发工具：
