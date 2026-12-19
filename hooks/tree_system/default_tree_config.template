@@ -18,6 +18,10 @@
 !**/.DS_Store
 !**/dist/
 !**/build/
+!**/target/
+!**/.pytest_cache/
+!**/.mypy_cache/
+!**/.ruff_cache/
 !**/*.pyc
 !**/*.class
 !**/.claude_code/

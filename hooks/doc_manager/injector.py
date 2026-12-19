@@ -15,6 +15,7 @@ import json
 import re
 import sqlite3
 from datetime import datetime, timedelta
+from itertools import chain
 
 _SKILL_DIR = os.path.join(
     os.path.expanduser("~"), ".claude", "skills", "remy-index"
@@ -33,6 +34,11 @@ if not os.path.isdir(_REMY_SRC):
 if _REMY_SRC not in sys.path:
     sys.path.insert(0, _REMY_SRC)
 import remy_config
+
+_HOOKS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _HOOKS_DIR not in sys.path:
+    sys.path.insert(0, _HOOKS_DIR)
+from view_budget import bounded_view
 
 CLAUDE_MD = "CLAUDE.md"
 SETTINGS_FILE = os.path.join(".claude", "settings.local.json")
@@ -74,13 +80,6 @@ def load_policy(cwd, env_var_name):
     return str(remy_config.load_config(cwd, strict=False).get(env_var_name, "ALWAYS"))
 
 
-def _load_timeline_filter_config():
-    config = remy_config.load_config(strict=False)
-    mode = str(config.get("REMY_TIMELINE_INJECT_MODE", "all")).lower().strip()
-    value = str(config.get("REMY_TIMELINE_INJECT_VALUE", "")).strip()
-    return mode, value
-
-
 def _parse_row_date(row):
     """Extracts the date from a timeline table data row. Returns a date object or None on failure."""
     parts = row.split("|")
@@ -112,13 +111,13 @@ def _row_passes_date_filter(row, cutoff):
 def generate_timeline_view(cwd):
     """Generates timeline_view.md from timeline.md, applying the configured filter.
 
-    Reads TIMELINE_INJECT_MODE (all|last_n|since_date|within_days) and TIMELINE_INJECT_VALUE
-    from the environment. Writes a filtered Markdown table to timeline_view.md. When mode is
-    not 'all', prepends a meta-info line describing the visible record count. On invalid value,
-    falls back to mode='all' and prints a warning to stderr.
+    Resolve the filter and language for the same project. The size limit applies
+    after filtering, including when invalid input falls back to all records.
     """
-    mode, value = _load_timeline_filter_config()
-    lang = str(remy_config.load_config(cwd, strict=False).get("REMY_LANG", "en"))
+    config = remy_config.load_config(cwd, strict=False)
+    mode = str(config.get("REMY_TIMELINE_INJECT_MODE", "all")).lower().strip()
+    value = str(config.get("REMY_TIMELINE_INJECT_VALUE", "")).strip()
+    lang = str(config.get("REMY_LANG", "en"))
 
     timeline_path = os.path.join(cwd, TIMELINE_FILE)
     view_path = os.path.join(cwd, TIMELINE_VIEW_FILE)
@@ -213,12 +212,16 @@ def generate_timeline_view(cwd):
 
     os.makedirs(os.path.dirname(view_path), exist_ok=True)
 
+    text = bounded_view(
+        chain(header_lines, filtered),
+        complete_header=meta_line + "\n" if meta_line else "",
+        notice=_meta(
+            f"\n> 视图超出长度限制，已省略部分内容。{full_hist}\n",
+            f"\n> View truncated at the size limit. {full_hist}\n",
+        ),
+    )
     with open(view_path, 'w', encoding='utf-8') as f:
-        if meta_line:
-            f.write(meta_line)
-            f.write("\n")
-        f.writelines(header_lines)
-        f.writelines(filtered)
+        f.write(text)
 
 
 def generate_logic_tree_view(cwd):
@@ -262,41 +265,43 @@ def _render_mcp_minimal(db, output, lang):
         "SELECT name, label, file_count FROM clusters ORDER BY file_count DESC"
     ).fetchall()
 
+    lk = "zh-CN" if lang == "zh-CN" else "en"
+    notice = ("\n> 视图超出长度限制，已省略部分内容。\n\n" if lk == "zh-CN"
+              else "\n> View truncated at the size limit.\n\n")
     tpl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_minimal_template.json")
     try:
         with open(tpl_path, "r", encoding="utf-8") as f:
             tpl = json.load(f)
     except (OSError, json.JSONDecodeError):
-        output.append(
+        hint = (
             "> 若本会话已连接 MCP，可使用 query_symbol / query_search / query_dependencies；核实实现需要读取源码。"
             if lang == "zh-CN" else
             "> If this session is connected to MCP, use query_symbol / query_search / query_dependencies; read source to verify implementation."
         )
+        output[:] = [bounded_view((line + "\n" for line in output), notice=notice, suffix=hint)]
         return
 
-    lk = "zh-CN" if lang == "zh-CN" else "en"
-
-    output.append(f"> Files: {file_count} | Symbols: {symbol_count} | Clusters: {len(clusters)}\n")
-    if clusters:
-        output.append(tpl["cluster_title"][lk] + "\n")
+    def map_lines():
+        for line in output:
+            yield line + "\n"
+        yield f"> Files: {file_count} | Symbols: {symbol_count} | Clusters: {len(clusters)}\n\n"
+        if not clusters:
+            return
+        yield tpl["cluster_title"][lk] + "\n\n"
         cc = tpl["cluster_columns"][lk]
-        output.append(f"| {cc[0]} | {cc[1]} | {cc[2]} |")
-        output.append("| :-- | :-- | :-- |")
-
+        yield f"| {cc[0]} | {cc[1]} | {cc[2]} |\n| :-- | :-- | :-- |\n"
         for name, label, fc in clusters:
             current = select_current_summary(db, "cluster", name)
-            short_summary = current.get("short")
             locator = f"{label} ({name})" if label else name
-            description = short_summary or ("(no summary)" if lk == "en" else "(暂无描述)")
-            output.append(f"| {locator} | {fc} | {description} |")
+            description = current.get("short") or ("(no summary)" if lk == "en" else "(暂无描述)")
+            yield f"| {locator} | {fc} | {description} |\n"
+        yield "\n"
 
-        output.append("")
-
-    output.append(tpl["entry_title"][lk] + "\n")
-    output.append(tpl["entry_intro"][lk] + "\n")
+    entry_lines = [tpl["entry_title"][lk] + "\n", tpl["entry_intro"][lk] + "\n"]
     for entry in tpl["entry_examples"]:
-        output.append(f"- `{entry['call']}` — {entry['purpose'][lk]}")
-    output.append("\n" + tpl["entry_note"][lk])
+        entry_lines.append(f"- `{entry['call']}` — {entry['purpose'][lk]}")
+    entry_lines.append("\n" + tpl["entry_note"][lk])
+    output[:] = [bounded_view(map_lines(), notice=notice, suffix="\n".join(entry_lines))]
 
 
 def remove_block(content, tag):

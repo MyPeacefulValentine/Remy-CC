@@ -2,8 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 @FileName    : tree_lifecycle.py
-@Description : Automated project tree updater for SessionStart and PreCompact events.
-               Ensures .claude/project_tree.md is fresh BEFORE the system prompts are assembled.
+@Description : Refresh a two-level project tree on SessionStart, PreCompact and SessionEnd.
 @Author      : MyPeacefulValentine
 @CreationDate: 2026-01-26
 """
@@ -222,19 +221,15 @@ def start_daemon(config):
         return None
 
 
-def update_tree(cwd, max_depth=None):
-    """
-    Executes the tree generation script.
-    """
+def update_tree(cwd):
+    """Keep every automatic refresh shallow, including the last write before startup."""
     hook_dir = os.path.dirname(os.path.abspath(__file__))
     script_path = os.path.join(hook_dir, GENERATOR_SCRIPT)
 
     if not os.path.exists(script_path):
         return
 
-    cmd = [sys.executable, script_path]
-    if max_depth is not None:
-        cmd += ["--max-depth", str(max_depth)]
+    cmd = [sys.executable, script_path, "--max-depth", "2"]
 
     try:
         subprocess.run(
@@ -284,7 +279,7 @@ def main():
 
             config = remy_config.load_config(cwd, strict=False)
 
-            update_tree(cwd, max_depth=2)
+            update_tree(cwd)
             run_struct_scan(cwd)
             start_daemon(config)
 
@@ -309,7 +304,7 @@ def main():
         if event_name == "PreCompact":
             if session_anchor is not None:
                 cwd = session_anchor.resolve_root(session_id, cwd)
-            update_tree(cwd, max_depth=2)
+            update_tree(cwd)
             run_struct_scan(cwd)
             print(json.dumps({}))
             sys.exit(0)
