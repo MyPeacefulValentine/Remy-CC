@@ -21,8 +21,9 @@ use serde::Deserialize;
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// Outcome of reading one optional range field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Field {
+    #[default]
     Missing,
     Invalid,
     Valid(u64),
@@ -165,12 +166,6 @@ struct ToolParts {
     path: Option<String>,
     offset: Field,
     limit: Field,
-}
-
-impl Default for Field {
-    fn default() -> Self {
-        Self::Missing
-    }
 }
 
 struct ToolSeed(Shared);

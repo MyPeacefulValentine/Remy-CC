@@ -131,7 +131,7 @@ fn run_daemon_path(kind: HookKind, input: &HookInput) -> Result<Option<Value>, C
             ipc.submit(&root, &config.db_path, &file_path, JobPriority::Background)?;
             Ok(None)
         }
-        HookKind::Enrich => run_enrichment(&root, &file_path, &input, &config),
+        HookKind::Enrich => run_enrichment(&root, &file_path, input, &config),
     }
 }
 
@@ -1520,7 +1520,7 @@ fn build_hook_output(
                 .map_or(0, |line| line.chars().count() + 1)
             + scope_line.chars().count()
             + 1;
-        let header = if body.header.chars().count() + 1 <= capacity.saturating_sub(fixed) {
+        let header = if body.header.chars().count() < capacity.saturating_sub(fixed) {
             body.header.clone()
         } else {
             "[Logic Context] current tool-request file (title not fully listed)".to_owned()
@@ -1576,7 +1576,7 @@ fn build_hook_output(
             .iter()
             .filter(|direction| !direction.entries.is_empty())
             .count();
-        let share = if active == 0 { 0 } else { remaining / active };
+        let share = remaining.checked_div(active).unwrap_or(0);
         let mut rendered: Vec<_> = body
             .directions
             .iter()
@@ -1880,7 +1880,7 @@ mod tests {
         impl std::io::Read for Fail {
             fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
                 if self.1 {
-                    return Err(std::io::Error::new(std::io::ErrorKind::Other, "boom"));
+                    return Err(std::io::Error::other("boom"));
                 }
                 let count = buffer.len().min(self.0.len());
                 buffer[..count].copy_from_slice(&self.0[..count]);
@@ -1910,10 +1910,7 @@ mod tests {
             assert!(shown || omitted, "a name was cut in half: {minimal}");
         }
 
-        assert_eq!(
-            selection_minimum(&names[..3], 32).contains("names not fully listed"),
-            true
-        );
+        assert!(selection_minimum(&names[..3], 32).contains("names not fully listed"));
     }
 
     #[test]
@@ -2142,7 +2139,7 @@ mod tests {
         assert!(reader.is_autocommit());
         // Dropping the span tables degrades rather than failing, and the
         // transaction is still released.
-        let writer = Connection::open(&reader.path().unwrap()).unwrap();
+        let writer = Connection::open(reader.path().unwrap()).unwrap();
         writer
             .execute_batch("ALTER TABLE symbol_occurrences RENAME TO moved_occurrences;")
             .unwrap();
