@@ -124,6 +124,7 @@ h1{font-size:15px;font-weight:600;white-space:nowrap}
 .toggle:focus-visible::before{box-shadow:inset 0 1px 2px rgba(16,24,40,.14),0 0 0 4px var(--c-pri-ring)}
 .toggle::after{content:'';position:absolute;top:14px;left:5px;width:16px;height:16px;background:#fff;border-radius:50%;box-shadow:0 1px 3px rgba(16,24,40,.32);transition:transform var(--dur-normal) var(--ease-spring)}
 .toggle.active::after{transform:translateX(18px)}
+#sidebar-switch:disabled{opacity:.45;cursor:not-allowed}
 .toggle-label{font-size:11px;color:var(--c-txt4);white-space:nowrap}
 .btn-advanced{margin:var(--sp-2) var(--sp-4) var(--sp-4);color:var(--c-txt3);border-style:dashed}
 .adv-note{display:block;border-top:1px solid var(--c-sep)}
@@ -257,6 +258,20 @@ h1{font-size:15px;font-weight:600;white-space:nowrap}
     <div class="modal-btns" id="modal-btns"></div>
   </div>
 </div>
+<template id="sidebar-template">
+  <div class="param narrow" id="sidebar-control">
+    <div class="param-text">
+      <div class="param-top"><label class="param-label" for="sidebar-switch"></label></div>
+      <div id="sidebar-desc" class="param-desc"></div>
+      <div id="sidebar-note" class="param-desc" role="status" aria-live="polite"></div>
+    </div>
+    <div class="ctl-row">
+      <button id="sidebar-refresh" type="button" class="btn-restore"></button>
+      <span id="sidebar-state" class="toggle-label" role="status"></span>
+      <button id="sidebar-switch" type="button" class="toggle" role="switch" aria-checked="false" aria-describedby="sidebar-desc sidebar-note" disabled hidden></button>
+    </div>
+  </div>
+</template>
 <script nonce="__REMY_CSP_NONCE__">
 (function(){
 var sessionToken=__REMY_SESSION_TOKEN__;
@@ -273,6 +288,13 @@ var TEXT={
       subtitle:"~/.claude/remy-config.json",
       save:"✓ Save",reset:"↺ Reset Non-Secret",clearAll:"Clear All",retryRefresh:"Reload Settings",exit:"Exit",langBtn:"中文",
       modeGlobal:"Global",modeProject:"Project",
+      sidebarTitle:"Session Sidebar (Preview)",
+      sidebarDesc:"Reads the current session locally. Changes are saved separately and take effect the next time you start Claude Code. Reset and Clear All do not affect this switch.",
+      sidebarOn:"On",sidebarOff:"Off",sidebarBusy:"Checking…",sidebarUpdating:"Updating…",sidebarRefresh:"Check status",
+      sidebarUnknown:"Unknown",sidebarError:"Could not confirm the sidebar state. Check the Remy-CC installation and check status again.",
+      sidebarUnavailable:"Cannot enable the sidebar.",sidebar_conflict:"Another sidebar is configured.",
+      sidebar_missing_python:"Python is unavailable.",sidebar_not_installed:"The sidebar is not installed.",
+      sidebar_modified:"The installed sidebar has been modified.",sidebar_invalid_settings:"Claude Code settings are invalid.",
       saved:"Settings saved.",refreshFailed:"Settings were saved, but reloading failed.",
       resetDone:"Non-secret settings reset and saved.",clearDone:"Known settings cleared and saved.",
       error:"Error: ",
@@ -323,6 +345,13 @@ var TEXT={
       subtitle:"~/.claude/remy-config.json",
       save:"✓ 保存",reset:"↺ 恢复非密钥默认值",clearAll:"清除全部",retryRefresh:"重新读取",exit:"退出",langBtn:"English",
       modeGlobal:"全局",modeProject:"项目",
+      sidebarTitle:"会话侧栏（预览）",
+      sidebarDesc:"在本地读取当前会话。切换后单独保存，下次启动 Claude Code 时生效。恢复默认值和清除全部不影响此开关。",
+      sidebarOn:"已开启",sidebarOff:"已关闭",sidebarBusy:"正在查询…",sidebarUpdating:"正在更新…",sidebarRefresh:"查询状态",
+      sidebarUnknown:"状态未知",sidebarError:"无法确认侧栏状态。请检查 Remy-CC 安装后重新查询。",
+      sidebarUnavailable:"无法启用侧栏。",sidebar_conflict:"已配置其他侧栏。",
+      sidebar_missing_python:"Python 不可用。",sidebar_not_installed:"尚未安装侧栏。",
+      sidebar_modified:"已安装的侧栏已被修改。",sidebar_invalid_settings:"Claude Code 设置无效。",
       saved:"设置已保存。",refreshFailed:"设置已保存，但重新读取失败。",
       resetDone:"非密钥设置已恢复并保存。",clearDone:"已知设置已清除并保存。",
       error:"错误: ",
@@ -524,6 +553,56 @@ function createTestControls(){
   wrap.appendChild(button);wrap.appendChild(result);return wrap;
 }
 
+// This switch is owned by the installed CLI, not the draft or field registry.
+var sidebarState=null,sidebarPending="",sidebarError="";
+function hasSidebar(group){return !isProject()&&group.id==="system"}
+function createSidebarControls(){
+  var row=document.getElementById("sidebar-template").content.firstElementChild.cloneNode(true);
+  row.querySelector("label").textContent=t("sidebarTitle");
+  row.querySelector("#sidebar-desc").textContent=t("sidebarDesc");
+  var refresh=row.querySelector("#sidebar-refresh");
+  refresh.textContent=t("sidebarRefresh");
+  refresh.addEventListener("click",function(){requestSidebar()});
+  row.querySelector("#sidebar-switch").addEventListener("click",function(){
+    if(sidebarState)requestSidebar(!sidebarState.enabled);
+  });
+  if(!sidebarState&&!sidebarError&&!sidebarPending)requestSidebar();
+  return row;
+}
+function renderSidebarState(){
+  var toggle=document.getElementById("sidebar-switch");
+  if(!toggle)return;
+  var on=!!(sidebarState&&sidebarState.enabled);
+  var busy=!!sidebarPending||isSaveBusy()||testState==="testing";
+  toggle.hidden=!sidebarState;
+  toggle.disabled=busy||config.read_only||!sidebarState||(!on&&!sidebarState.available);
+  toggle.classList.toggle("active",on);
+  toggle.setAttribute("aria-checked",String(on));
+  document.getElementById("sidebar-refresh").disabled=busy;
+  document.getElementById("sidebar-state").textContent=t(sidebarPending||(!sidebarState?"sidebarUnknown":on?"sidebarOn":"sidebarOff"));
+  var note=sidebarError?t(sidebarError):"";
+  if(sidebarState&&sidebarState.reason)note=t("sidebar_"+sidebarState.reason);
+  else if(sidebarState&&!sidebarState.available&&!on)note=t("sidebarUnavailable");
+  document.getElementById("sidebar-note").textContent=note;
+}
+function requestSidebar(enabled){
+  var change=typeof enabled==="boolean";
+  if(sidebarPending||isProject()||serviceEnded)return;
+  if(change&&(config.read_only||!sidebarState||(enabled&&!sidebarState.available)))return;
+  sidebarPending=change?"sidebarUpdating":"sidebarBusy";
+  sidebarError="";
+  updateControlState();
+  postJson(change?"/api/sidebar":"/api/sidebar/status",change?{enabled:enabled}:{})
+    .then(function(r){return r.json().then(function(body){
+      if(!r.ok||body.status!=="ok")throw new Error(body.message);
+      sidebarState=body;
+    })}).catch(function(error){
+      // A failed response cannot establish whether a change was applied. Only re-read on retry.
+      sidebarState=null;
+      sidebarError=error.message==="read_only"?"diagnostics":"sidebarError";
+    }).finally(function(){sidebarPending="";updateControlState()});
+}
+
 function normalizeQuery(query){
   return String(query==null?"":query).replace(/\s+/g," ").replace(/^ | $/g,"").toLowerCase();
 }
@@ -678,7 +757,7 @@ function renderGroupNav(){
     button.appendChild(badge);
     var count=document.createElement("span");
     count.className="nav-count";
-    count.textContent=String(params.length);
+    count.textContent=String(params.length+(hasSidebar(group)?1:0));
     button.appendChild(count);
     button.addEventListener("click",function(){navigateToGroup(group.id)});
     list.appendChild(button);
@@ -760,6 +839,13 @@ function renderSearchResults(container){
     var shown=params.filter(function(p){
       return paramMatchesQuery(p,group.label_en,group.label_zh,searchQuery)
     });
+    if(hasSidebar(group)&&paramMatchesQuery({
+      key:"sidebar",label_en:TEXT.en.sidebarTitle,label_zh:TEXT["zh-CN"].sidebarTitle,
+      desc_en:TEXT.en.sidebarDesc,desc_zh:TEXT["zh-CN"].sidebarDesc
+    },group.label_en,group.label_zh,searchQuery)){
+      section.appendChild(createSidebarControls());
+      matchTotal++;
+    }
     matchTotal+=shown.length;
     shown.forEach(function(param){
       section.appendChild(createParam(param,group));
@@ -781,11 +867,13 @@ function renderActiveGroup(container){
   var advanced=params.filter(function(p){return p.advanced});
   var allAdvanced=common.length===0;
   var label=lang==="zh-CN"?group.label_zh:group.label_en;
-  container.appendChild(buildPageHead(GROUP_ICONS[group.id]||"i-summary",label,(t("itemCount"))(params.length),allAdvanced));
+  var count=params.length+(hasSidebar(group)?1:0);
+  container.appendChild(buildPageHead(GROUP_ICONS[group.id]||"i-summary",label,(t("itemCount"))(count),allAdvanced));
 
   var section=document.createElement("div");
   section.className="group";
   section.dataset.group=group.id;
+  if(hasSidebar(group))section.appendChild(createSidebarControls());
 
   if(allAdvanced){
     params.forEach(function(param){
@@ -1358,7 +1446,7 @@ function updateControlState(){
   document.getElementById("reset-btn").disabled=!!config.read_only||busy;
   document.getElementById("clear-all-btn").disabled=!!config.read_only||busy;
   document.getElementById("lang-btn").disabled=busy;
-  document.getElementById("exit-btn").disabled=busy;
+  document.getElementById("exit-btn").disabled=busy||sidebarPending==="sidebarUpdating";
   document.getElementById("search-input").disabled=busy;
   document.getElementById("drawer-btn").disabled=busy;
   document.getElementById("retry-refresh-btn").style.display=saveState==="refresh_error"?"inline-flex":"none";
@@ -1379,6 +1467,7 @@ function updateControlState(){
   syncSelButtons();
   updateFieldDecorations();
   renderTestState();
+  renderSidebarState();
 }
 
 function setSaveState(next){

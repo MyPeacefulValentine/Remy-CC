@@ -1,5 +1,6 @@
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -154,6 +155,130 @@ def _test_payload(base_url, action="replace", api_key=FAKE_SECRET, model="fake-m
         "base_url": base_url,
         "model": model,
     }
+
+
+@pytest.fixture
+def sidebar_ui(ui_home, monkeypatch):
+    # Neither auto-discovery nor a real installed binary should enter these tests.
+    monkeypatch.setattr(remy_config, "discover_project_root", lambda: None)
+    monkeypatch.setenv("HOME", str(ui_home))
+    monkeypatch.setenv("USERPROFILE", str(ui_home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("REMY_CC_HOME", raising=False)
+    script = ui_home / ".claude" / "remy-src" / "config_ui.py"
+    script.parent.mkdir(parents=True)
+    script.write_bytes(b"")
+    monkeypatch.setattr(config_ui, "__file__", str(script))
+    binary = ui_home / ".remy-cc" / "bin" / ("remy-cc.exe" if os.name == "nt" else "remy-cc")
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"")
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        state = {"enabled": argv[-1] == "enable", "available": False, "reason": "missing_python"}
+        return subprocess.CompletedProcess(argv, 0, json.dumps(state).encode() + b"\n", FAKE_SECRET)
+
+    monkeypatch.setattr(config_ui.subprocess, "run", run)
+    return binary, calls
+
+
+def _sidebar_request(path, data=None, *, headers=None, method="POST"):
+    # Exercise source checks and JSON parsing without opening a listening socket.
+    handler = config_ui.ConfigHandler.__new__(config_ui.ConfigHandler)
+    handler.path = path
+    handler.expected_authority = "127.0.0.1:12345"
+    handler.expected_origin = "http://" + handler.expected_authority
+    body = json.dumps(data).encode()
+    handler.rfile = io.BytesIO(body)
+    handler.headers = {"Host": handler.expected_authority, "Origin": handler.expected_origin,
+                       "X-Remy-Session": handler.session_token, "Content-Type": "application/json",
+                       "Content-Length": str(len(body)), **(headers or {})}
+    responses = []
+    handler._send_json = lambda payload, status=200: responses.append((status, payload))
+    if method == "POST":
+        handler.do_POST()
+    else:
+        handler.do_GET()
+    assert len(responses) == 1
+    assert config_ui.ConfigHandler._active_request_count() == 0
+    return responses[0]
+
+
+def test_sidebar_independent_actions_use_only_installed_binary(sidebar_ui, ui_home, monkeypatch):
+    binary, calls = sidebar_ui
+    assert _sidebar_request("/api/config", method="GET")[0] == 200
+    assert _sidebar_request("/api/sidebar/status", method="GET")[0] == 404
+    for mode in ("none", "non_secret", "all"):
+        assert _sidebar_request("/api/save", {"reset_mode": mode})[0] == 200
+    assert calls == []
+    config = ui_home / ".claude" / "remy-config.json"
+    _write(config, {"REMY_LANG": "zh-CN", "REMY_CC_HOME": "untrusted"})
+    before = config.read_bytes()
+    status, state = _sidebar_request("/api/sidebar/status", {})
+    assert status == 200 and state["reason"] == "missing_python"
+    assert calls[0][0] == [str(binary), "sidebar", "status"]
+    custom = ui_home / "custom home" / "bin" / binary.name
+    custom.parent.mkdir(parents=True)
+    custom.write_bytes(b"")
+    monkeypatch.setenv("REMY_CC_HOME", str(custom.parent.parent))
+    for enabled in (True, False):
+        status, state = _sidebar_request("/api/sidebar", {"enabled": enabled})
+        assert status == 200 and state["enabled"] is enabled and not state["available"]
+        argv, options = calls[-1]
+        assert argv == [str(custom), "sidebar", "enable" if enabled else "disable"]
+        assert not options.get("shell") and 0 < options["timeout"] <= 15
+        assert options["stderr"] == subprocess.DEVNULL
+    assert len(calls) == 3 and before == config.read_bytes()
+    assert not (config.parent / "settings.json").exists()
+
+
+def test_sidebar_rejects_untrusted_input_and_read_only(sidebar_ui, ui_home):
+    _, calls = sidebar_ui
+    for invalid in (None, [], {}, {"enabled": 1}, {"enabled": "true"},
+                    {"enabled": True, "path": "foo"}, {"command": "enable", "args": []}):
+        assert _sidebar_request("/api/sidebar", invalid)[0] == 400
+    assert _sidebar_request("/api/sidebar/status", {"enabled": True})[0] == 400
+    for header in ("Host", "Origin", "X-Remy-Session"):
+        assert _sidebar_request("/api/sidebar", {"enabled": True}, headers={header: "wrong"})[0] == 403
+    assert _sidebar_request("/api/sidebar/status", {}, headers={"Content-Type": "text/plain"})[0] == 415
+    with config_ui.ConfigHandler.sidebar_lock:
+        assert _sidebar_request("/api/sidebar", {"enabled": True})[0] == 409
+    config_ui.ConfigHandler.mode = "project"
+    assert _sidebar_request("/api/sidebar/status", {})[0] == 403
+    assert _sidebar_request("/api/sidebar", {"enabled": True})[0] == 403
+    config_ui.ConfigHandler.mode = "global"
+    _write(ui_home / ".claude" / "remy-config.json", {"REMY_LANG": "invalid"})
+    assert _sidebar_request("/api/config", method="GET")[1]["read_only"]
+    assert _sidebar_request("/api/sidebar", {"enabled": False})[0] == 403
+    assert not calls
+
+
+def test_sidebar_missing_or_untrusted_installation(sidebar_ui, ui_home, monkeypatch):
+    _, calls = sidebar_ui
+    for root in ("", "relative", str(ui_home / "missing")):
+        monkeypatch.setenv("REMY_CC_HOME", root)
+        assert _sidebar_request("/api/sidebar/status", {})[0] == 503
+    monkeypatch.delenv("REMY_CC_HOME")
+    monkeypatch.setattr(config_ui, "__file__", str(REMY_SRC / "config_ui.py"))
+    assert _sidebar_request("/api/sidebar", {"enabled": True})[0] == 503
+    assert not calls
+
+
+def test_sidebar_cli_failures_redacted_and_lock_released(sidebar_ui, monkeypatch):
+    def fail(*args, **kwargs):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return subprocess.CompletedProcess(args, outcome[0], outcome[1], FAKE_SECRET)
+
+    monkeypatch.setattr(config_ui.subprocess, "run", fail)
+    for outcome in (OSError(FAKE_SECRET), subprocess.TimeoutExpired(FAKE_SECRET, 1),
+                    (1, FAKE_SECRET.encode()), (0, b"bad json"), (0, b"{}\n{}"),
+                    (0, b'{"enabled":0,"available":true,"reason":""}'),
+                    (0, json.dumps({"enabled": True, "available": False, "reason": FAKE_SECRET}).encode())):
+        assert _sidebar_request("/api/sidebar", {"enabled": True}) == (
+            503, {"status": "error", "message": "sidebar_unavailable"}
+        )
 
 
 def test_get_redacts_secret_and_reports_source(ui_home):

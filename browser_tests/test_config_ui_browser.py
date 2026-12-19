@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import json
 import sys
@@ -93,6 +94,89 @@ def app_servers(tmp_path, monkeypatch):
     upstream.shutdown()
     upstream.server_close()
     upstream_thread.join(5)
+
+
+def _open_sidebar_page(page, *, mode="global", read_only=False):
+    # No server, home directory or installed CLI: render the page against synthetic responses.
+    config = {"registry": config_ui.PARAM_REGISTRY, "groups": config_ui.GROUPS,
+              "mode": mode, "lang": "en", "read_only": read_only}
+    mock = """<script>
+      window.calls=[];
+      window.state={enabled:false,available:true,reason:""};
+      window.fetch=async function(path,options){
+        if(path==="/api/config")return {ok:true,json:async()=>(CONFIG)};
+        if(path==="/api/heartbeat")return {ok:true};
+        const payload=JSON.parse(options.body);
+        window.calls.push([path,payload,options.headers["X-Remy-Session"]]);
+        if(path==="/api/sidebar"){
+          if(window.fail)return {ok:false,json:async()=>({status:"error",message:"private-detail"})};
+          window.state={enabled:payload.enabled,available:false,reason:"missing_python"};
+        }
+        return {ok:true,json:async()=>({status:"ok",...window.state})};
+      };
+    </script>""".replace("CONFIG", json.dumps(config))
+    html = (REMY_SRC / "config_ui.html").read_text(encoding="utf-8")
+    html = html.replace(config_ui.SESSION_TOKEN_PLACEHOLDER, '"sidebar-test"')
+    html = html.replace("<body>", "<body>" + mock)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto("data:text/html;charset=utf-8;base64," + base64.b64encode(html.encode()).decode())
+    assert not errors
+
+
+def test_sidebar_toggle_preserves_draft_and_handles_unavailable(page: Page):
+    _open_sidebar_page(page)
+    page.locator("#p-REMY_LLM_MODEL").fill("unsaved-model")
+    assert page.evaluate("window.calls") == []
+    page.locator('#group-nav [data-group="system"]').click()
+    switch = page.locator("#sidebar-switch")
+    switch.wait_for()
+    assert page.locator("#sidebar-control label").inner_text() == "Session Sidebar (Preview)"
+    assert "locally" in page.locator("#sidebar-desc").inner_text()
+    switch.click()
+    assert switch.get_attribute("aria-checked") == "true" and switch.is_enabled()
+    assert "Python" in page.locator("#sidebar-note").inner_text()
+    page.locator("#lang-btn").click()
+    assert "下次启动 Claude Code" in page.locator("#sidebar-desc").inner_text()
+    switch.click()
+    assert switch.get_attribute("aria-checked") == "false" and switch.is_disabled()
+    assert page.evaluate("window.calls") == [
+        ["/api/sidebar/status", {}, "sidebar-test"],
+        ["/api/sidebar", {"enabled": True}, "sidebar-test"],
+        ["/api/sidebar", {"enabled": False}, "sidebar-test"],
+    ]
+    page.locator('#group-nav [data-group="llm_api"]').click()
+    assert page.locator("#p-REMY_LLM_MODEL").input_value() == "unsaved-model"
+    page.locator("#save-btn").click()
+    assert page.evaluate("window.calls.slice(3)") == [[
+        "/api/save", {"values": {"REMY_LLM_MODEL": "unsaved-model"}, "clear_secrets": [], "reset_mode": "none"},
+        "sidebar-test",
+    ]]
+
+
+def test_sidebar_failed_change_rechecks_without_replay(page: Page):
+    _open_sidebar_page(page)
+    page.locator("#search-input").fill("会话侧栏")
+    page.evaluate("window.fail=true")
+    page.locator("#sidebar-switch").click()
+    assert "Could not confirm" in page.locator("#sidebar-note").inner_text()
+    assert "private-detail" not in page.locator("#sidebar-control").inner_text()
+    page.locator("#sidebar-refresh").click()
+    assert page.locator("#sidebar-switch").is_enabled()
+    assert page.evaluate("window.calls.map(c=>c[0])") == ["/api/sidebar/status", "/api/sidebar", "/api/sidebar/status"]
+    assert page.locator("#save-btn").is_disabled()
+
+
+@pytest.mark.parametrize("mode", ["global", "project"])
+def test_sidebar_not_writable_outside_editable_global(page: Page, mode):
+    _open_sidebar_page(page, mode=mode, read_only=mode == "global")
+    page.locator('#group-nav [data-group="system"]').click()
+    if mode == "project":
+        assert page.locator("#sidebar-control").count() == 0
+        assert page.evaluate("window.calls") == []
+    else:
+        page.locator("#sidebar-switch").wait_for()
+        assert page.locator("#sidebar-switch").is_disabled()
 
 
 def test_global_connection_ui_preserves_draft_and_reports_success(page: Page, app_servers):
