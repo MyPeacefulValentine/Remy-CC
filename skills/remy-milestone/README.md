@@ -73,7 +73,7 @@ The timeline injected into `CLAUDE.md` is sourced from `timeline_view.md`, a fil
 | `since_date` | `YYYY-MM-DD`; keep entries after this date | `"2026-03-01"` |
 | `within_days` | Integer; keep entries within last N days | `"30"` |
 
-When mode is not `all`, `timeline_view.md` prepends a meta-info line stating the total record count and visible range. The full history is always preserved in `timeline.md`. On invalid `VALUE`, the script falls back to `mode=all` with a stderr warning.
+These filters select records before the size limit. Invalid `VALUE` falls back to `mode=all` with a stderr warning. A filtered view normally starts with the total count and visible range. If any mode exceeds 120,000 UTF-16 code units including line endings, `timeline_view.md` omits whole rows and shows a notice instead of a range. Full history remains in `timeline.md`.
 
 ## Directory Structure
 

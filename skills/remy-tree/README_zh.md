@@ -26,9 +26,11 @@ remy-tree 生成项目目录结构的文本快照，保存到 `.claude/project_t
 | `PreCompact` | 上下文压缩前 |
 | `SessionEnd` | 会话结束 |
 
+三种自动更新最多展示两层。手动刷新按项目配置展开。两种路径均将快照限制在 120,000 个 UTF-16 代码单元内（含换行）；超限时按完整条目省略后续内容，显示提示并保留结束标签。
+
 ## 配置
 
-Skill 读取 `.claude/tree_config` 中的规则。文件不存在时，首次运行会从默认模板创建。
+Skill 读取 `.claude/tree_config` 中的规则。首次创建配置时，默认排除 `target/`、`.pytest_cache/`、`.mypy_cache/` 和 `.ruff_cache/` 目录。已有配置不会被覆盖；可添加 `!**/target/` 排除构建产物，若 `target` 存放源码则移除该规则。
 
 ### 语法
 

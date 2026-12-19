@@ -3,51 +3,102 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to recover
+        type: string
+        required: true
+      commit:
+        description: Full commit SHA of the tagged source
+        type: string
+        required: true
+      draft_id:
+        description: ID of the existing empty Actions draft
+        type: string
+        required: true
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   create-release:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     outputs:
       release_id: ${{ steps.draft.outputs.id }}
+      source_sha: ${{ steps.source.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Version consistency gate
+      - name: Validate tag and recovery inputs
+        env:
+          EXPECTED_SHA: ${{ inputs.commit || github.sha }}
+          DRAFT_ID: ${{ inputs.draft_id }}
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
-          DAEMON_VERSION="$(grep -m1 '^version' remy-cc/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
-          SCANNER_VERSION="$(grep -m1 '^version' remy-cc/scanner-core/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
-          echo "tag=$TAG_VERSION VERSION=$FILE_VERSION remy-cc=$DAEMON_VERSION scanner-core=$SCANNER_VERSION"
-          if [ "$TAG_VERSION" != "$FILE_VERSION" ] || [ "$TAG_VERSION" != "$DAEMON_VERSION" ] || [ "$TAG_VERSION" != "$SCANNER_VERSION" ]; then
-            echo "::error::version mismatch: tag=$TAG_VERSION VERSION=$FILE_VERSION remy-cc=$DAEMON_VERSION scanner-core=$SCANNER_VERSION"
-            exit 1
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]]
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$DRAFT_ID" =~ ^[1-9][0-9]*$ ]]
           fi
-      - name: Create a new draft only
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin tagged source and check version consistency
+        id: source
+        env:
+          EXPECTED_SHA: ${{ inputs.commit || github.sha }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          test "$sha" = "$EXPECTED_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            git merge-base --is-ancestor "$sha" "$GITHUB_SHA"
+          fi
+          version="${RELEASE_TAG#v}"
+          test "$version" = "$(tr -d '[:space:]' < VERSION)"
+          for file in remy-cc/Cargo.toml remy-cc/scanner-core/Cargo.toml; do
+            test "$version" = "$(grep -m1 '^version' "$file" | cut -d '"' -f2)"
+          done
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Create a draft or validate the exact recovery draft
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft_id }}
         shell: bash
         run: |
           set -euo pipefail
-          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .id')
-          if [[ -n "$existing" ]]; then
-            echo '::error::Release or draft already exists. Inspect it instead of replacing it.'
-            exit 1
+          api="repos/$GITHUB_REPOSITORY/releases"
+          notes="docs/releases/${RELEASE_TAG}.md"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            gh api "$api/$DRAFT_ID" > "$RUNNER_TEMP/draft.json"
+          else
+            existing=$(gh api --paginate "$api?per_page=100" | jq -r --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag) | .id')
+            if [[ -n "$existing" ]]; then
+              echo '::error::Release exists; use manual recovery only for a verified empty draft.'
+              exit 1
+            fi
+            args=(-F generate_release_notes=true)
+            if [[ -f "$notes" ]]; then args=(-F "body=@$notes"); fi
+            # Use the creation response directly; the release list may lag a new draft.
+            gh api --method POST "$api" -f tag_name="$RELEASE_TAG" -f name="$RELEASE_TAG" -F draft=true "${args[@]}" > "$RUNNER_TEMP/draft.json"
           fi
-          notes="docs/releases/${GITHUB_REF_NAME}.md"
-          args=(--generate-notes)
-          if [[ -f "$notes" ]]; then args=(--notes-file "$notes"); fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "$GITHUB_REF_NAME" "${args[@]}"
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -er --arg tag "$GITHUB_REF_NAME" '[.[] | select(.tag_name == $tag and .draft)] | if length == 1 then .[0].id else error("expected one draft") end')
+          id=$(jq -er --arg tag "$RELEASE_TAG" 'select(.draft and (.prerelease | not) and .tag_name == $tag and .name == $tag and .author.login == "github-actions[bot]" and (.assets | length) == 0) | .id' "$RUNNER_TEMP/draft.json")
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          if [[ -n "$DRAFT_ID" ]]; then test "$id" = "$DRAFT_ID"; fi
+          if [[ -f "$notes" ]]; then
+            python -I -c 'import json, pathlib, sys; draft = json.loads(pathlib.Path(sys.argv[1]).read_bytes()); sys.exit(draft["body"].replace("\r\n", "\n").strip() != pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").strip())' "$RUNNER_TEMP/draft.json" "$notes"
+          fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
@@ -72,6 +123,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.create-release.outputs.source_sha }}
+          persist-credentials: false
       - run: rustup target add ${{ matrix.target }}
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -93,7 +147,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          ASSET="remy-cc-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz"
+          ASSET="remy-cc-${RELEASE_TAG}-${{ matrix.target }}.tar.gz"
           BIN_DIR="remy-cc/target/${{ matrix.target }}/release"
           tar -czf "$ASSET" -C "$BIN_DIR" remy-cc
           if command -v sha256sum >/dev/null 2>&1; then
@@ -105,7 +159,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $asset = "remy-cc-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
+          $asset = "remy-cc-${env:RELEASE_TAG}-${{ matrix.target }}.zip"
           Compress-Archive -Path "remy-cc/target/${{ matrix.target }}/release/remy-cc.exe" -DestinationPath $asset
           "$((Get-FileHash $asset -Algorithm SHA256).Hash.ToLower())  $asset" | Set-Content "$asset.sha256" -Encoding ascii
       - name: Attest build provenance (Unix)
@@ -118,15 +172,15 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: remy-cc-*.zip
-      - name: Upload to this run's draft without overwriting
+      - name: Upload to the verified draft without overwriting
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
         shell: bash
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e --arg tag "$GITHUB_REF_NAME" '.draft and .tag_name == $tag'
-          gh release upload "$GITHUB_REF_NAME" remy-cc-*
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e --arg tag "$RELEASE_TAG" '.draft and .tag_name == $tag'
+          gh release upload "$RELEASE_TAG" remy-cc-*
 
   publish:
     needs: [create-release, build]
@@ -135,12 +189,16 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check all four packages and checksums, then publish
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          SOURCE_SHA: ${{ needs.create-release.outputs.source_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          python -I -B tests/verify_release_assets.py --repo "$GITHUB_REPOSITORY" --id "$RELEASE_ID" --tag "$GITHUB_REF_NAME" --draft
+          python -I -B tests/verify_release_assets.py --repo "$GITHUB_REPOSITORY" --id "$RELEASE_ID" --tag "$RELEASE_TAG" --draft
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false --jq '.html_url'

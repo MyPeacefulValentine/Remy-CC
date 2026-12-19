@@ -74,7 +74,7 @@ The timeline injected into `CLAUDE.md` is sourced from `.claude/history/timeline
 | `since_date` | `YYYY-MM-DD`，保留该日期之后的记录 | `"2026-03-01"` |
 | `within_days` | 整数，保留最近 N 天内的记录 | `"30"` |
 
-When mode is not `all`, `timeline_view.md` prepends a meta-info line stating the total record count and the visible range. The full history is always preserved in `timeline.md`. On invalid `VALUE`, the script falls back to `mode=all` and prints a warning to stderr.
+Filters select records before the size limit. Invalid `VALUE` falls back to `mode=all` with a stderr warning. A filtered view normally starts with the total count and visible range. If any mode exceeds 120,000 UTF-16 code units including line endings, `timeline_view.md` omits whole rows and shows a notice instead of a range. Full history remains in `timeline.md`.
 
 ## Discovery
 The history is indexed in `.claude/history/timeline.md`. Claude will refer to this index in `CLAUDE.md` to progressively discover past reports when needed.

@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "hooks", "doc_manager"))
 from injector import (
     generate_logic_tree_view,
+    generate_timeline_view,
     _open_logic_db,
     _render_mcp_minimal,
 )
@@ -87,6 +88,48 @@ def temp_project(tmp_path):
     claude_dir = tmp_path / ".claude"
     claude_dir.mkdir()
     return tmp_path
+
+
+def test_timeline_uses_target_config_and_limits_whole_rows(temp_project, monkeypatch):
+    monkeypatch.chdir(temp_project.parent)
+    for key in ("REMY_TIMELINE_INJECT_MODE", "REMY_TIMELINE_INJECT_VALUE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("REMY_LANG", "en")
+    config = {"schema_version": "1.0.0", "values": {
+        "REMY_TIMELINE_INJECT_MODE": "last_n", "REMY_TIMELINE_INJECT_VALUE": "2",
+    }}
+    (temp_project / ".claude/remy-config.json").write_text(json.dumps(config), encoding="utf-8")
+    history = temp_project / ".claude/history"
+    history.mkdir()
+    source, view = history / "timeline.md", history / "timeline_view.md"
+    header = "| Date | Summary |\n| :--- | :--- |\n"
+    first = "| 2026-12-19 | newest |\n"
+    source.write_text(header + first + "| 2026-12-18 | second |\n| 2026-12-17 | third |\n", encoding="utf-8")
+    generate_timeline_view(str(temp_project))
+    text = view.read_text(encoding="utf-8")
+    assert "showing latest 2" in text and "second" in text and "third" not in text
+    source.write_text(header + first + "| 2026-12-18 | " + "🌳" * 60000 + " |\n", encoding="utf-8")
+    original = source.read_bytes()
+    generate_timeline_view(str(temp_project))
+    raw = view.read_bytes().decode("utf-8")
+    assert len(raw.encode("utf-16-le")) // 2 <= 120_000
+    assert "newest" in raw and "truncated" in raw and "timeline.md" in raw
+    assert "showing latest" not in raw and "2026-12-18" not in raw
+    assert source.read_bytes() == original
+
+
+def test_logic_view_limits_clusters_but_preserves_query_entry(temp_project, monkeypatch):
+    directory = str(temp_project / ".claude")
+    db_path = _setup_db(directory, files=[("a.py", "h", "P", "Core", "[]")],
+                        clusters=[("first", None, "[]", 2), ("oversized", None, "[]", 1)])
+    _inject_cluster_summary(directory, "oversized", "🌳" * 60000)
+    monkeypatch.setenv("REMY_LOGIC_INDEX_DB_PATH", db_path)
+    monkeypatch.setenv("REMY_LANG", "zh-CN")
+    generate_logic_tree_view(str(temp_project))
+    raw = (temp_project / ".claude/logic_tree_view.md").read_bytes().decode("utf-8")
+    assert len(raw.encode("utf-16-le")) // 2 <= 120_000
+    assert "Clusters: 2" in raw and "first" in raw and "oversized" not in raw
+    assert "省略" in raw and "query_dependencies" in raw
 
 
 class TestOpenLogicDb:
@@ -187,9 +230,12 @@ class TestGenerateLogicTreeView:
 class TestRenderMcpMinimal:
     def _render(self, temp_project, lang="en"):
         db = _open_logic_db(str(temp_project))
+        assert db is not None
         output = []
-        _render_mcp_minimal(db, output, lang)
-        db.close()
+        try:
+            _render_mcp_minimal(db, output, lang)
+        finally:
+            db.close()
         return "\n".join(output)
 
     def test_cluster_row_label_with_name_locator(self, temp_project):

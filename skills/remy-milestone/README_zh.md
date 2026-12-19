@@ -73,7 +73,7 @@ AI 按照 `report_schema.json` 中的结构填充报告。必需章节：
 | `since_date` | `YYYY-MM-DD`；保留此日期之后的记录 | `"2026-03-01"` |
 | `within_days` | 整数；保留最近 N 天内的记录 | `"30"` |
 
-模式非 `all` 时，`timeline_view.md` 会在头部添加元信息行，说明总记录数和可见范围。完整历史始终保留在 `timeline.md` 中。`VALUE` 无效时，脚本回退到 `mode=all` 并输出 stderr 警告。
+先按上表筛选记录，再限制视图长度。`VALUE` 无效时回退到 `mode=all` 并输出 stderr 警告。非 `all` 模式通常在开头显示总数和可见范围。任一模式超过 120,000 个 UTF-16 代码单元（含换行）时，`timeline_view.md` 按整行省略后续内容，以省略提示替代范围说明。完整历史保留在 `timeline.md` 中。
 
 ## 目录结构
 

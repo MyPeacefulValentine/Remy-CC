@@ -1,8 +1,12 @@
 import importlib.util
+import io
 import json
 import sqlite3
 import sys
 from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
 
 MODULE_PATH = Path(__file__).resolve().parent.parent / "hooks" / "tree_system" / "lifecycle_hook.py"
 spec = importlib.util.spec_from_file_location("lifecycle_hook_tested", MODULE_PATH)
@@ -10,6 +14,25 @@ assert spec and spec.loader
 lifecycle = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = lifecycle
 spec.loader.exec_module(lifecycle)
+
+
+@pytest.mark.parametrize("event", ["SessionStart", "PreCompact", "SessionEnd"])
+def test_automatic_tree_refresh_is_always_shallow(tmp_path, monkeypatch, event):
+    payload = {"hook_event_name": event, "cwd": str(tmp_path), "source": "clear"}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "argv", ["lifecycle_hook.py", "--resume-only"])
+    monkeypatch.setattr(lifecycle, "session_anchor", None)
+    monkeypatch.setattr(lifecycle, "run_struct_scan", Mock())
+    monkeypatch.setattr(lifecycle, "start_daemon", Mock())
+    run = Mock()
+    monkeypatch.setattr(lifecycle.subprocess, "run", run)
+    with pytest.raises(SystemExit) as result:
+        lifecycle.main()
+    assert result.value.code == 0
+    run.assert_called_once()
+    assert run.call_args.args[0][1:] == [str(MODULE_PATH.with_name("generate_smart_tree.py")), "--max-depth", "2"]
+    assert run.call_args.kwargs["cwd"] == str(tmp_path)
 
 
 def _write_config(project, relative_db):

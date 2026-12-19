@@ -12,7 +12,11 @@
 import os
 import sys
 import fnmatch
-import re
+
+_HOOKS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _HOOKS_DIR not in sys.path:
+    sys.path.insert(0, _HOOKS_DIR)
+from view_budget import bounded_view
 
 # Constants
 CONFIG_FILE = ".claude/tree_config"
@@ -59,7 +63,10 @@ class TreeGenerator:
 
         if not os.path.exists(config_path):
             # Default configuration if file is still missing
-            self.exclusions = [".git", "node_modules", "__pycache__", ".claude_code", ".claude"]
+            self.exclusions = [
+                ".git", "node_modules", "__pycache__", ".claude_code", ".claude",
+                "target/", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
+            ]
             self.inclusions = {".": {"depth": DEFAULT_DEPTH, "if_file": True}}
             return
 
@@ -82,7 +89,9 @@ class TreeGenerator:
                     while i < len(parts):
                         if parts[i] == '-depth' and i + 1 < len(parts):
                             try:
-                                depth = int(parts[i+1])
+                                requested = int(parts[i+1])
+                                if requested >= -1:
+                                    depth = requested
                             except ValueError:
                                 pass
                             i += 2
@@ -181,16 +190,19 @@ class TreeGenerator:
     # Re-implementing generation with cleaner recursion
     def build_tree(self, max_depth=None):
         self.parse_config()
-        self.tree_lines = ["<project_tree>"]
         self._global_max_depth = max_depth
-
         root_rule = self.inclusions.get('', self.inclusions.get('.', None))
         if not root_rule:
-             root_rule = {"depth": DEFAULT_DEPTH, "if_file": DEFAULT_IF_FILE}
+            root_rule = {"depth": DEFAULT_DEPTH, "if_file": DEFAULT_IF_FILE}
 
-        self._recursive_build(self.root_dir, "", root_rule['depth'], root_rule['if_file'], 0)
-        self.tree_lines.append("</project_tree>")
-        return "\n".join(self.tree_lines)
+        def lines():
+            yield "<project_tree>\n"
+            yield from self._recursive_build(self.root_dir, "", root_rule['depth'], root_rule['if_file'], 0)
+
+        return bounded_view(
+            lines(), notice="… [project tree truncated; adjust .claude/tree_config]\n",
+            suffix="</project_tree>",
+        )
 
     def _recursive_build(self, current_path, prefix, current_depth_quota, if_file_enabled, level):
         if self._global_max_depth is not None and level >= self._global_max_depth:
@@ -246,19 +258,17 @@ class TreeGenerator:
             if should_print:
                 # Append trailing slash for directories to distinguish them clearly
                 display_item = item + "/" if is_dir else item
-                self.tree_lines.append(f"{prefix}{connector}{display_item}")
+                yield f"{prefix}{connector}{display_item}\n"
 
-            # Recurse
-            if is_dir:
-                if next_depth != 0:
-                     self._recursive_build(full_path, new_prefix, next_depth, next_if_file, level + 1)
+            # A zero quota must not become -1 (unlimited) when descending.
+            if is_dir and current_depth_quota != 0 and next_depth != 0:
+                yield from self._recursive_build(full_path, new_prefix, next_depth, next_if_file, level + 1)
 
 def main():
     # Ensure UTF-8 output
-    try:
-        sys.stdout.reconfigure(encoding='utf-8')
-    except AttributeError:
-        pass
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(encoding="utf-8")
 
     max_depth = None
     args = sys.argv[1:]

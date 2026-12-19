@@ -26,9 +26,11 @@ The tree is also updated automatically via `hooks/tree_system/lifecycle_hook.py`
 | `PreCompact` | Before context compaction |
 | `SessionEnd` | Session ends |
 
+All three automatic refreshes show at most two levels. Manual refresh follows the project depth rules. Both paths cap the snapshot at 120,000 UTF-16 code units including line endings, omitting whole entries with a notice and preserving the closing tag.
+
 ## Configuration
 
-The skill reads `.claude/tree_config` for rules. If the file does not exist, a default template is created on first run.
+The skill reads `.claude/tree_config`. The initial template excludes `target/`, `.pytest_cache/`, `.mypy_cache/` and `.ruff_cache/` directories. Existing configurations are not overwritten; add `!**/target/` to exclude build outputs, or remove that rule if `target` contains source.
 
 ### Syntax
 
