@@ -17,6 +17,7 @@ if not os.path.isdir(_REMY_SRC):
 if _REMY_SRC not in sys.path:
     sys.path.insert(0, _REMY_SRC)
 import remy_config
+import permission_policy as policy
 
 _HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _HOOKS_DIR not in sys.path:
@@ -26,7 +27,6 @@ try:
 except Exception:
     session_anchor = None
 
-READ_ONLY_TOOLS = {"Read", "Glob", "Grep"}
 MESSAGES = {
     "agent_intercept": {
         "zh-CN": "启动 '{subagent}' 代理需要确认。拒绝此委派不授权其他执行方式。",
@@ -53,8 +53,8 @@ MESSAGES = {
         "en": "Task packet is invalid ({detail}). Inspect and repair it; do not remove the active marker to bypass the check.",
     },
     "path_outside_project": {
-        "zh-CN": "目标 '{file_path}' 不在事件工作目录 '{cwd}' 内，修改需要确认。",
-        "en": "Target '{file_path}' is outside event working directory '{cwd}'; modification requires confirmation.",
+        "zh-CN": "目标 '{file_path}' 不在会话项目目录 '{cwd}' 内，修改需要确认。",
+        "en": "Target '{file_path}' is outside the session project '{cwd}'; modification requires confirmation.",
     },
     "cwd_drift": {
         "zh-CN": "工作目录 {cwd} 偏离会话根 {anchor}。核对工件目标位置，不自动切换目录。",
@@ -163,6 +163,7 @@ def main():
             raise ValueError("tool_input must be an object and cwd a nonempty string")
         context = []
         output: dict[str, object] = {"hookEventName": "PreToolUse"}
+        anchor = None
         if session_anchor is not None:
             anchor = session_anchor.drift(data.get("session_id", ""), cwd)
             if anchor:
@@ -175,25 +176,22 @@ def main():
             elif subagent == "general-purpose":
                 output["permissionDecision"] = "ask"
                 output["permissionDecisionReason"] = _msg("agent_intercept", cwd, subagent=subagent)
-        elif tool_name not in ("Bash", "PowerShell"):
-            target = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path")
-            target_abs = None
-            if target:
-                if not isinstance(target, str):
-                    raise ValueError("target path must be a string")
-                target_abs = target if is_absolute_path(target) else os.path.join(cwd, target)
-            if tool_name in ("Edit", "Write", "NotebookEdit"):
-                packet_dir = os.path.join(cwd, ".claude", "temp_task")
-                if not target_abs or not path_is_contained(target_abs, packet_dir):
-                    valid, error = validate_packet(cwd)
-                    if not valid:
-                        output["permissionDecision"] = "deny"
-                        output["permissionDecisionReason"] = error
-                context.append(_msg("code_hygiene", cwd))
-            if target_abs and tool_name not in READ_ONLY_TOOLS and not path_is_contained(target_abs, cwd):
-                if output.get("permissionDecision") != "deny":
+        elif tool_name in policy.WRITE_TOOLS:
+            target = tool_input.get("file_path") or tool_input.get("notebook_path")
+            if target and not isinstance(target, str):
+                raise ValueError("target path must be a string")
+            root = policy.project_root(cwd, anchor)
+            target_abs = os.path.join(cwd, target) if target else None
+            if not target_abs or not policy.packet_file(root, policy.normalized(target_abs)):
+                valid, error = validate_packet(root)
+                if not valid:
+                    output["permissionDecision"] = "deny"
+                    output["permissionDecisionReason"] = error
+            context.append(_msg("code_hygiene", root))
+            if target_abs and output.get("permissionDecision") != "deny":
+                if policy.outside_project(root, cwd, target):
                     output["permissionDecision"] = "ask"
-                    output["permissionDecisionReason"] = _msg("path_outside_project", cwd, cwd=cwd, file_path=target)
+                    output["permissionDecisionReason"] = _msg("path_outside_project", root, cwd=root, file_path=target)
         if context:
             output["additionalContext"] = "\n".join(context)
         if len(output) > 1:

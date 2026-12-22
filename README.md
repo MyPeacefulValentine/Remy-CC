@@ -83,7 +83,7 @@ separate verification.
 | Pre-Tool Guard | Before selected tool calls | Preserves input; checks packet references, outside-project write targets and general-purpose agent requests; reports cwd drift without automatically changing directories; auxiliary context does not approve calls |
 | Logic Enrichment | Before Read/Grep/Glob | Reads the logic index directly for indexed caller/callee context; coordinates related scan jobs over IPC without waiting for them, and reports observed job freshness when available. A `Read` that declares a usable `limit` narrows the body to the symbols overlapping that span; every other tool and every unusable declaration keeps the file-level overview |
 | Dirty File Tracker | After Edit/Write | Submits the modified path to the daemon for a background incremental scan over IPC; failure emits a diagnostic and skips the submission, without a local dirty-queue fallback |
-| Permission Gate | On Edit/Write/Read and Grep/Glob permission prompts | Auto-approves Edit/Write/Read and Grep/Glob (search) prompts targeting project-level `.claude/` system artifacts (temp dirs, history, generated trees and indexes), per-project auto-memory files under `~/.claude/projects/<slug>/memory/` (search may target the memory directory itself), and files inside the system temporary directory; read-only tools are additionally approved for suite-deployed files under `~/.claude/` skills/output-styles/hooks; project settings prefixes receive no automatic approval from this hook; native rules and other extensions still determine prompting; disable via `REMY_PERMISSION_GATE` |
+| Automatic file approvals | Permission requests for Edit, Write, Read, Grep and Glob | Approves eligible project records, installed tool reads and explicitly added local read directories. A miss defers to the host rather than denying access. |
 | Lifecycle Manager | Session start/end, pre-compaction | Regenerates the project tree snapshot and language directive; triggers full structural scan to refresh symbol line numbers and call graph; idempotently starts the resident daemon at session start (an already-running instance is left untouched; disable via `REMY_DAEMON_AUTOSTART`); records the session root anchor that keeps `.claude/` artifacts in place when the cwd drifts |
 | Subagent Language Injector | On subagent start | Injects the configured response language directive into every subagent's context |
 | Cwd Guard | On working-directory change | Notifies the user when the cwd drifts away from the anchored session root; artifact writes stay anchored regardless |
@@ -151,7 +151,34 @@ Code-task strategy follows goals, contracts and responsibility rather than binar
 
 Decision-relevant claims use `[✓]`, `[~]`, `[?]`, or `[×]`, with an optional acquired-basis attribute such as `[~｜source code+runtime]`. Question types remain the full-word `[Fact question]` and `[User decision]`; a current inspection/experiment method is added only when useful, without duplicating table columns. Plan, debug, CI diagnosis, and insight reports use these shared semantics. Insight's new finding schemas use `evidence_state`; its renderer keeps explicitly unreviewed legacy JSON display compatibility, not numeric-to-verified conversion.
 
-Plan Markdown edits under `~/.claude/plans/` and the current workspace's `plans/` are eligible for the permission hook's narrow automatic approval. Other file types and shell operations gain no permission from that rule; existing mode and authorization boundaries still apply.
+### Permissions
+
+Use `remy-cc config` for user defaults and `remy-cc config --path <project-root>` for a project. Permissions shows who asks for approval. Project mode offers three examples (read source, edit outside the project, update the project tree) and a custom path check. Project switches can inherit, turn on or turn off. Any off value in the environment, user or project settings wins; the project cannot override an upstream veto. The master switch pauses all automatic approvals, including additional directories. Save ordinary preferences explicitly. The sidebar and directory list save separately and are not changed by a general reset.
+
+- **Let Remy approve selected files** (`REMY_PERMISSION_GATE`) controls only Remy approvals, not the outside-write, agent or packet checks. It neither guarantees a prompt nor overrides host permissions. Expand **Customize automatic approvals** for the two categories below.
+- `REMY_PERMISSION_ARTIFACTS` covers named project artifacts, not every `temp_` prefix. Only JSON and `.active_packet` qualify for write exceptions in `.claude/temp_task/`; do not put scripts there. The OS temp root and arbitrary project memories no longer receive blanket approval.
+- `REMY_PERMISSION_SUITE_READ` covers reads of `skills/`, `hooks/` and `output-styles/` under the user's `.claude` directory.
+
+`plans/` is an ordinary directory. Neither its name nor a Markdown extension grants access. The retired preview setting `REMY_PERMISSION_PLANS` has no effect; independent host rules are unchanged.
+
+**Check a file operation** simulates Remy path decisions from saved settings, relative to the selected project. It runs no tool and does not model packets, native rules, plugins or shell commands. It is not an OS sandbox. Hooks prefer the host's `CLAUDE_PROJECT_DIR`, then the session anchor, then the event working directory. Relative tool paths always resolve against the event working directory.
+
+#### Which projects can read a directory?
+
+| Goal | Where | Scope |
+| --- | --- | --- |
+| Share a public SDK | User settings → Shared read-only directories → Add shared folder | All current and future projects for this user; initially empty |
+| Exclude one project | Project → Shared read-only directories → Pause here | Other projects are unaffected. Resume to inherit again. Re-adding the same shared path retains the pause. |
+| Add project-specific material | Project → Read in this project only | A local grant, not a checkout setting |
+| Review or revoke | User settings → Project grants → expand a project → Revoke | Removes only that grant, even for a moved project. No project files are deleted. |
+
+These grants apply only to `Read/Grep/Glob` with a matching host `CLAUDE_PROJECT_DIR`. They do not grant writes or enforce OS isolation. Choose dedicated directories safe to read in full. Directory searches do not enforce per-file isolation. Use existing absolute local directories, not drive roots, home directories, redirected links or overlapping shared folders. Shared and direct grants are independent: pausing inheritance does not remove an explicit project grant, and revoking one grant does not prevent other approvals. Check the path in project settings to see which source matches.
+
+Directory changes are confirmed and saved separately. Shared grants live in `<Remy root>/policies/shared.json`. Project grants and pauses live in `<Remy root>/policies/projects/<canonical-root-digest>.json`. The root defaults to `~/.remy-cc`; custom installs use an absolute `REMY_CC_HOME`. Use consistent roots for the host, installer and daemon. The shared list and each direct project list have separate limits of 32 entries. Re-register a moved project.
+
+General resets preserve permission switches, directory grants and sidebar registration. Restoring inheritance removes only selected project overrides. A stale page cannot overwrite newer settings. Copy your draft and refresh on conflict. Do not use the user settings file as a project target.
+
+Fresh installs add only scoped suite rules, not whole-tool `allow` entries. Upgrades and reinstalls preserve native rules without restoring revoked grants or clearing broad grants made by earlier releases. Review native grants in the host. Modified managed code and missing managed hook registrations still block replacement.
 
 ### Development and testing
 
@@ -261,7 +288,7 @@ A source build works the same way: `cargo build --release --manifest-path remy-c
 
 The installer:
 - Deploys the embedded Claude Code artifacts (hooks, skills, output styles, root protocol files, and the delegated Python CLI) under `~/.claude/`, and copies itself into `~/.remy-cc/bin/`
-- Records every managed file as a root identifier (`claude` or `remy`), a root-relative path, and a SHA-256 digest in the v4 manifest at `~/.remy-cc/install/manifest.json`; `artifact_sha256` records the downloaded release asset hash (`null` for local builds)
+- Records every managed file as a root identifier (`claude` or `remy`), a root-relative path, and a SHA-256 digest in the v4 manifest at `~/.remy-cc/install/manifest.json`; `artifact_sha256` is optional metadata, `null` when not supplied; it is not proof of download verification
 - Migrates an install.py-era (v3) installation in place: the old manifest is read once as migration input, obsolete files — the retired Python shim included — are removed by manifest diff, and the v3 manifest is deleted after commit
 - Registers `hook dirty` and `hook enrich` and the remy-index MCP server (`~/.claude.json`) against the absolute binary path
 - Merges managed hooks, permissions and defaults into `~/.claude/settings.json`. The sidebar's directory is registered only on opt-in.
@@ -270,7 +297,7 @@ The installer:
 
 **Upgrading from a v1.x installation (pre-2.0, install.py era):** when the preflight finds files it does not own — deployments of the old installer, or your own files sharing a managed path — the installer lists every conflicting path instead of overwriting. If the old install manifest (`~/.claude/.installer_manifest.json`) is present and readable, it offers to clean up the legacy installation first: files byte-identical to the old records are deleted (stale `settings.json` hook entries pointing at removed scripts go with them), anything unverifiable is kept and reported, and the old manifest is renamed to `.bak`. Remaining conflicts can then be backed up as `.bak` and overwritten — each step asks `[y/N]` and defaults to No; refusing exits with the full list and guidance, changing nothing. Non-interactive runs never modify conflicting files: they report and exit.
 
-Uninstall accepts `--purge-state` to remove `~/.remy-cc/` engine state while preserving every project index.
+A normal uninstall retains local policies. Reinstalling in the same root can reactivate them. `--purge-state` removes the entire selected Remy state root, including policies, logs and other engine state. Check that `REMY_CC_HOME` is dedicated to Remy and keep project indexes outside it.
 
 ### Session Sidebar (Preview, off by default)
 
@@ -294,10 +321,15 @@ Since v2.0.0 the `remy-cc` binary is the only installer (`install.py` is retired
 | :--- | :--- |
 | `remy-cc sidebar status\|enable\|disable` | Inspect or change the global Session Sidebar registration. Returns JSON. |
 | `remy-cc install [--lang en\|zh-CN] [--non-interactive] [--with-session-sidebar]` | Idempotent self-install: deploys the embedded Claude Code artifacts and this binary, merges settings, registers MCP, and migrates a v3 manifest to the v4 contract (schema 4, Rust single owner, `artifact_sha256`, no `hook_mode`) |
-| `remy-cc update` | Self-update from the latest GitHub release: sha256 verification is mandatory and hard-rejects; provenance attestation is verified opportunistically when the gh CLI is present; the running image is replaced via rename-and-replace and the daemon is restarted when one was running |
+| `remy-cc update` | Update from the latest GitHub release. SHA-256 verification is required; provenance verification with the gh CLI is best-effort. The verified installer runs from staging and checks file conflicts before replacing the working installation. A previously running daemon is restarted only after installation succeeds. |
+| `remy-cc sync-language` | Run the installed binary to reconcile skill descriptions, the language directive, sidebar runtime and manifest with the saved user language. Global language changes call this automatically. |
 | `remy-cc verify` / `remy-cc uninstall [--yes] [--purge-state]` | v4 manifest hash reconciliation and precise removal (project data, user settings entries, and engine state are preserved by default) |
 | `remy-cc restart` / `remy-cc logs [--tail N] [--follow]` | systemctl-style daemon restart (equals start when stopped); daemon log access |
 | `remy-cc summary-rebuild\|summary-audit\|summary-vacuum` | Delegated to the deployed Python CLI (Python 3.10+ is a runtime prerequisite) |
+
+The updater in v2.4.0 replaces the executable before running the installer. To adopt the new ordering from v2.4.0, use the release bootstrap or run `install --non-interactive` directly from the verified new executable before replacing the installed executable. If a daemon was running, run `remy-cc restart` after that installation succeeds.
+
+Exit code `3` from `install` or the new `update` means deployment completed but configuration did not. Review the reported file, preserve any edits, then run the installed `remy-cc install --non-interactive`. Restart a previously running daemon with `remy-cc restart`, then run `remy-cc verify`. Verification includes the MCP command and arguments. A same-version update does not repair configuration. See the [2.4.1 notes](docs/releases/v2.4.1.md).
 
 ### CLI & Configuration
 
@@ -314,7 +346,7 @@ After installation, the `remy-cc` command is available system-wide:
 
 The rust scanner is the sole production provider. At daemon start, a state database without a published rust row — fresh, or carrying a historical python row — triggers a two-level probe (version handshake plus an embedded micro-corpus scan); only a validated binary is published, and an actual publication schedules one background full rescan per registered project. Validation failure publishes nothing and surfaces a diagnostic in `remy-cc status --json`.
 
-The settings editor manages Python runtime Remy parameters only. Claude Code credentials and skill-protocol settings remain in Claude's settings. Project settings inherit user values and can override individual non-secret fields.
+The settings editor manages Remy parameters, the bundled sidebar, shared and project-specific local read directories. Host credentials and native permissions remain in Claude Code settings.
 
 ---
 

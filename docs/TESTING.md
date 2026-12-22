@@ -1,10 +1,23 @@
 # Testing
 
+## 2.4.1 candidate validation
+
+Run from the workspace root, replacing placeholders with trusted binary paths:
+
+```text
+python -I -B Remy-CC/tests/release_install_probe.py --binary <2.4.1>
+python -I -B Remy-CC/tests/release_install_probe.py --binary <2.4.1> --upgrade-from <2.4.0> --managed-ui
+```
+
+The upgrade baseline must be a stable release at least 2.3.2 and strictly older than the candidate. Same-version installs are reinstalls. The default probe starts no daemon. `--managed-ui` additionally starts and stops an isolated daemon in a custom temporary root, uses the CLI and loopback UI, and checks language sync, project identity, shared pauses and the deployed read hook. No remote release download, real settings or transcripts are used.
+
+Saves require a GET `revision` checked under lock; conflicts return 409. Project inheritance uses explicit `inherit_keys`, not an old page’s complete `overrides` list. Resets retain permission preferences. Directory mutations use revisions instead of the entire previous list. Handler and browser tests cover concurrent tabs, user/project aliases, large-list revocation and exit during writes. Install checks include legacy language line endings, protection of user changes, incomplete configuration (exit 3), MCP repair and verification, and the distinction between normal uninstall and purge.
+
 ## Optional Session Sidebar (2.4.0)
 
 From the workspace root, run `claude plugin validate Remy-CC/mods/session-sidebar` and `claude plugin test Remy-CC/mods/session-sidebar` on a compatible development host. Run `python -I -B Remy-CC/mods/session-sidebar/inventory_test.py` with synthetic transcripts only. The host test runner checks the returned trees and callbacks, not actual terminal paint.
 
-After building, run `python -I Remy-CC/tests/release_install_probe.py --binary <release-binary>`; add `--upgrade-from <trusted-2.3.2-binary>` for an upgrade rehearsal. The probe uses fresh temporary roots, not your installed settings. It checks default-off installation, the runtime allowlist and hashes, the deployed UI adapter calling the installed CLI, repeated activation, language changes, registration preservation across reinstall, disable, opt-in and uninstall. Rust tests cover conflicting personal plugins, missing Python and file drift. An enabled v4 manifest adds `settings_claim.sidebar` for one path bound to the owning Claude settings file; old manifests without it claim no registration. If an enabled bundle needs replacement, the path is temporarily detached to keep new sessions from loading a partial update. After an interrupted replacement, rerun installation with `--with-session-sidebar` to restore it. The registration is written after ownership and removed before relinquishing ownership. After an interrupted change inspect `sidebar status` and `verify`, then explicitly enable or disable as intended. Tests do not load a real user's transcript.
+After building, run `python -I Remy-CC/tests/release_install_probe.py --binary <release-binary>`; add `--upgrade-from <trusted-baseline-binary>` for an upgrade rehearsal from v2.3.2 or later. The two binaries must have different contents. The rehearsal runs the candidate installer from outside the install root, confirms a locally modified managed hook is named and the old installation file contents are unchanged, then restores that synthetic file and retries. This tests the staged installer, not GitHub downloads or daemon restart. The probe uses fresh temporary roots, not your installed settings. It checks default-off installation, the runtime allowlist and hashes, the deployed UI adapter calling the installed CLI, repeated activation, language changes, registration preservation across reinstall, disable, opt-in and uninstall. Rust tests cover conflicting personal plugins, missing Python and file drift. An enabled v4 manifest adds `settings_claim.sidebar` for one path bound to the owning Claude settings file; old manifests without it claim no registration. If an enabled bundle needs replacement, the path is temporarily detached to keep new sessions from loading a partial update. After an interrupted replacement, rerun installation with `--with-session-sidebar` to restore it. The registration is written after ownership and removed before relinquishing ownership. After an interrupted change inspect `sidebar status` and `verify`, then explicitly enable or disable as intended. Tests do not load a real user's transcript.
 
 ## Environment
 
@@ -430,21 +443,20 @@ the B1/B2 stages.
 UI-B2-A restructures the configuration information architecture. The registry
 declares bilingual labels, optional paired units, an `advanced` flag, and a
 four-value `restart_scope` (`immediate` / `next_index` / `next_session` /
-`next_mcp_launch`) for every field. The seven display groups are
-`llm_api / index_generation / injection / mcp / summary / timeline / system`
-with field counts 7/12/13/6/12/2/6 (58 total, unchanged keys, schema 1.0.0).
+`next_mcp_launch`) for every field. The eight display groups are
+`llm_api / index_generation / injection / mcp / summary / timeline / permissions / system`
+with field counts 8/12/8/9/13/2/3/9 (64 total, schema 1.0.0).
 The page separates the `#remy-host` header (title, mode, language, exit) from
 the `#config-page` content (search, group navigation, fields, sticky action
-bar). Desktop uses a group sidebar; below 900 px a native select replaces it.
-Only seven fields are common; the rest fold into per-group advanced sections,
+bar). Desktop uses a group sidebar; narrow screens use a drawer.
+Nine fields are common; the rest fold into per-group advanced sections,
 and modified or pending-restore fields stay pinned. Search runs locally with
 normalized Unicode-lowercase substring matching over keys, bilingual labels,
 descriptions, and group names, keeps registry order, locks matched groups
 expanded, and returns focus to the search box on Escape or clear. Global
 single-field restore uses the new strict `/api/save` `remove_keys` contract:
 a duplicate, unknown, secret, project-mode, or reset-mixed request returns
-HTTP 400 with unchanged file bytes. Project restore keeps the overrides-diff
-path. The B1 connection test moved to an LLM-group-level control with its
+HTTP 400 with unchanged file bytes. Project restore uses explicit `inherit_keys` and revision checks. The B1 connection test moved to an LLM-group-level control with its
 request, security, and lifecycle contracts unchanged.
 
 The validated B2-A baseline is 648 passing tests in the full suite (six new:
@@ -550,15 +562,14 @@ targets and filenames are never redirected to another file.
 
 Packet compatibility is explicit: absent markers/files and I/O failures pass the
 packet check; malformed structures, missing references, and suspected/stale evidence
-deny. A passing packet check is not an approval. The `.claude/temp_task/` remediation
-exemption skips that check but does not independently authorize writes. Shell commands
+deny. A passing packet check is not an approval. The JSON and `.active_packet` remediation
+exemption under `.claude/temp_task/` skips that check but does not independently authorize writes. Shell commands
 are not classified by the packet validator and receive no approval from this hook.
 One blocked reference affects file writes outside the remediation directory; this is
 not a target-file scope allowlist.
 
 These tests exercise script behavior, not the actual Claude Code permission pipeline,
-long-context compliance, or external-effect deduplication. Whole-tool template allow
-rules remain unchanged.
+long-context compliance, or external-effect deduplication. Fresh installs omit whole-tool grants. Upgrades retain existing choices without restoring revoked entries.
 
 ### Prompt contracts and behavior cases
 
@@ -592,7 +603,9 @@ passing text checks does not prove model compliance or permission-prompt frequen
 
 The shared-marker migration additionally checks optional acquired-basis and investigation-method attributes, plan's nonnumeric routing and carried blockers, debug/CI diagnosis output, unchanged packet fields, and reminders that name the four markers without requiring every sentence to be tagged. `tests/test_insight_contract.py` validates new finding schemas with JSON Schema, checks current and legacy inputs, exercises all five Jinja sections and fallback rendering, and invokes the CLI on synthetic temporary data. Legacy confidence never upgrades evidence, and adversarial votes remain distinct from the evidence state. These tests do not fix or validate insight's existing vote thresholds or agent-budget scheduling.
 
-`tests/test_permission_gate.py` also checks the plan-Markdown-only rule for the home and workspace plan directories, neighboring paths, non-Markdown files, other tools, traversal and symlink escapes, and the PermissionRequest response. It does not grant permissions to general source files or shell commands.
+`tests/test_permission_gate.py` also checks the absence of implicit approval for both project and home plans, including with the retired preview flag, neighboring paths, non-Markdown files, other tools, traversal and symlink escapes, and the PermissionRequest response. It does not grant permissions to general source files or shell commands. Browser tests cover the decision overview, collapsed categories, three path examples and saved decisions versus unsaved preferences.
+
+`tests/test_shared_permissions.py` and the configuration handler tests use temporary homes to check empty defaults, scope isolation, pausing and resuming, revocation, legacy records, link changes, stale lists and request authentication. Browser tests at 390 and 1280 pixels cover explicit confirmation, revocation and project pauses without real sessions.
 
 Targeted checks without the unrelated index conftest:
 
@@ -943,7 +956,7 @@ manifest migration (shim and pre-rename binary removed), and
 
 ### Isolated release-binary installation
 
-`tests/release_install_probe.py --binary <candidate>` checks the real binary rather than calling the Rust install functions directly. It creates a fresh temporary home, redirects HOME/USERPROFILE/CLAUDE_CONFIG_DIR/REMY_CC_HOME, and invokes only `install --non-interactive --lang en`, `verify`, and `--version` from a separate work directory. It checks deployed binary and rule bytes against the candidate/source, manifest hashes, preserved synthetic user settings/rules/MCP entries, and content-idempotent reinstallation. Non-interactive installation skips PATH registration; the probe neither starts Claude nor starts a daemon. Test CI invokes it for the Linux musl and Windows release builds. The roots isolate the application's known installation paths, not arbitrary executable behavior at an OS sandbox boundary.
+`tests/release_install_probe.py --binary <candidate>` checks the real binary rather than calling the Rust install functions directly. It creates a fresh temporary home, redirects HOME/USERPROFILE/CLAUDE_CONFIG_DIR/REMY_CC_HOME, and checks version, installation, deployed hooks, permissions, sidebar operations and uninstall from a separate work directory. It checks deployed binary and rule bytes against the candidate/source, manifest hashes, preserved synthetic user settings/rules/MCP entries, and content-idempotent reinstallation. Non-interactive installation skips PATH registration; the probe neither starts Claude nor starts a daemon. Test CI invokes it for the Linux musl and Windows release builds. The roots isolate the application's known installation paths, not arbitrary executable behavior at an OS sandbox boundary.
 
 ### Install conflict resolution (2026-09-04 batch)
 

@@ -24,12 +24,10 @@ import remy_config
 
 @pytest.fixture(autouse=True)
 def isolated_temp_root(tmp_path, monkeypatch):
-    """Pin the gate's temp-dir rule to a fake root: pytest tmp_path lives
-    inside the real system temp, so without this every skip:outside case
-    would match the temp rule instead."""
+    """Isolate the simulated session from the calling terminal."""
     fake = tmp_path / "fake_system_temp"
     fake.mkdir()
-    monkeypatch.setattr(gate.tempfile, "gettempdir", lambda: str(fake))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
     yield fake
 
 
@@ -37,6 +35,10 @@ def isolated_temp_root(tmp_path, monkeypatch):
 def isolated_remy_user_config(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
+    monkeypatch.delenv('REMY_CC_HOME', raising=False)
     monkeypatch.setattr(remy_config.Path, "home", classmethod(lambda _cls: home))
     monkeypatch.delenv("REMY_PERMISSION_GATE", raising=False)
     with remy_config._CACHE_LOCK:
@@ -186,21 +188,21 @@ class TestMemoryDecide:
         self.projects = home / ".claude" / "projects"
         yield
 
-    def test_memory_file_allowed(self, tmp_path):
+    def test_memory_file_not_autoapproved(self, tmp_path):
         target = self.projects / "D--some-project" / "memory" / "MEMORY.md"
-        assert gate.decide(str(tmp_path), "Write", str(target)) == "allow"
+        assert gate.decide(str(tmp_path), "Write", str(target)) != "allow"
 
-    def test_memory_nested_file_allowed(self, tmp_path):
+    def test_memory_nested_file_not_autoapproved(self, tmp_path):
         target = self.projects / "D--some-project" / "memory" / "sub" / "note.md"
-        assert gate.decide(str(tmp_path), "Edit", str(target)) == "allow"
+        assert gate.decide(str(tmp_path), "Edit", str(target)) != "allow"
 
-    def test_any_project_slug_allowed(self, tmp_path):
+    def test_any_project_slug_not_autoapproved(self, tmp_path):
         target = self.projects / "C--another-project" / "memory" / "fact.md"
-        assert gate.decide(str(tmp_path), "Write", str(target)) == "allow"
+        assert gate.decide(str(tmp_path), "Write", str(target)) != "allow"
 
-    def test_memory_read_allowed(self, tmp_path):
+    def test_memory_read_not_autoapproved(self, tmp_path):
         target = self.projects / "D--some-project" / "memory" / "MEMORY.md"
-        assert gate.decide(str(tmp_path), "Read", str(target)) == "allow"
+        assert gate.decide(str(tmp_path), "Read", str(target)) != "allow"
 
     def test_non_memory_sibling_skipped(self, tmp_path):
         target = self.projects / "D--some-project" / "other" / "x.json"
@@ -215,14 +217,14 @@ class TestMemoryDecide:
         assert gate.decide(str(tmp_path), "Write", str(target)) == "skip:outside"
 
     @pytest.mark.parametrize("tool", ["Grep", "Glob"])
-    def test_memory_dir_search_allowed(self, tmp_path, tool):
+    def test_memory_dir_search_not_autoapproved(self, tmp_path, tool):
         target = self.projects / "D--some-project" / "memory"
-        assert gate.decide(str(tmp_path), tool, str(target)) == "allow"
+        assert gate.decide(str(tmp_path), tool, str(target)) != "allow"
 
     @pytest.mark.parametrize("tool", ["Grep", "Glob"])
-    def test_memory_file_search_allowed(self, tmp_path, tool):
+    def test_memory_file_search_not_autoapproved(self, tmp_path, tool):
         target = self.projects / "D--some-project" / "memory" / "MEMORY.md"
-        assert gate.decide(str(tmp_path), tool, str(target)) == "allow"
+        assert gate.decide(str(tmp_path), tool, str(target)) != "allow"
 
     @pytest.mark.parametrize("tool", ["Grep", "Glob"])
     def test_project_slug_root_search_skipped(self, tmp_path, tool):
@@ -243,26 +245,26 @@ class TestMemoryDecide:
 
 
 class TestTempDecide:
-    def test_temp_file_allowed(self, tmp_path, isolated_temp_root):
+    def test_temp_file_not_autoapproved(self, tmp_path, isolated_temp_root):
         target = isolated_temp_root / "probe" / "script.py"
-        assert gate.decide(str(tmp_path), "Write", str(target)) == "allow"
+        assert gate.decide(str(tmp_path), "Write", str(target)) != "allow"
 
-    def test_temp_nested_edit_allowed(self, tmp_path, isolated_temp_root):
+    def test_temp_nested_edit_not_autoapproved(self, tmp_path, isolated_temp_root):
         target = isolated_temp_root / "a" / "b" / "data.json"
-        assert gate.decide(str(tmp_path), "Edit", str(target)) == "allow"
+        assert gate.decide(str(tmp_path), "Edit", str(target)) != "allow"
 
-    def test_temp_read_allowed(self, tmp_path, isolated_temp_root):
+    def test_temp_read_not_autoapproved(self, tmp_path, isolated_temp_root):
         target = isolated_temp_root / "tasks" / "agent.output"
-        assert gate.decide(str(tmp_path), "Read", str(target)) == "allow"
+        assert gate.decide(str(tmp_path), "Read", str(target)) != "allow"
 
     @pytest.mark.parametrize("tool", ["Grep", "Glob"])
-    def test_temp_dir_search_allowed(self, tmp_path, isolated_temp_root, tool):
+    def test_temp_dir_search_not_autoapproved(self, tmp_path, isolated_temp_root, tool):
         target = isolated_temp_root / "tasks"
-        assert gate.decide(str(tmp_path), tool, str(target)) == "allow"
+        assert gate.decide(str(tmp_path), tool, str(target)) != "allow"
 
     @pytest.mark.parametrize("tool", ["Grep", "Glob"])
-    def test_temp_root_search_allowed(self, tmp_path, isolated_temp_root, tool):
-        assert gate.decide(str(tmp_path), tool, str(isolated_temp_root)) == "allow"
+    def test_temp_root_search_not_autoapproved(self, tmp_path, isolated_temp_root, tool):
+        assert gate.decide(str(tmp_path), tool, str(isolated_temp_root)) != "allow"
 
     def test_traversal_out_of_temp_skipped(self, tmp_path, isolated_temp_root):
         target = isolated_temp_root / ".." / "escape.py"
@@ -335,10 +337,10 @@ class TestPlanPermissions:
 
     @pytest.mark.parametrize("tool", ["Edit", "Write"])
     @pytest.mark.parametrize("relative", ["plan.md", "nested/plan.MD"])
-    def test_plan_markdown_allowed(self, tmp_path, home, tool, relative):
-        for root in (home / ".claude" / "plans", tmp_path / "plans"):
-            assert gate.decide(str(tmp_path), tool, str(root / relative)) == "allow"
-        assert gate.decide(str(tmp_path), tool, "plans/new_plan.md") == "allow"
+    def test_plan_markdown_has_no_implicit_grant(self, tmp_path, home, tool, relative):
+        assert gate.decide(str(tmp_path), tool, str(home / ".claude" / "plans" / relative)) != "allow"
+        assert gate.decide(str(tmp_path), tool, str(tmp_path / "plans" / relative)) != "allow"
+        assert gate.decide(str(tmp_path), tool, "plans/new_plan.md") != "allow"
 
     @pytest.mark.parametrize("relative", [
         "plans/script.py", "plans/settings.json", "plans/../outside.md",
@@ -383,7 +385,15 @@ class TestPlanPermissions:
         target = home / ".claude" / "plans" / "plan.md"
         rc, out = _run_hook(_payload(tmp_path, "Write", str(target)), home)
         assert rc == 0
-        assert json.loads(out) == gate.ALLOW_DECISION
+        assert not out
+
+
+    def test_old_preview_preference_no_longer_grants_plan_edits(self, tmp_path, home):
+        _write_project_config(tmp_path, {"REMY_PERMISSION_PLANS": "true"})
+        rc, out = _run_hook(_payload(tmp_path, "Edit", "plans/design.md"), home)
+        assert rc == 0 and not out
+        assert gate.decide(str(tmp_path), "Edit", "plans/design.md") == gate.decide(
+            str(tmp_path), "Edit", "docs/design.md")
 
 
 class TestGateEnabled:
@@ -452,3 +462,57 @@ class TestMainIO:
         log = tmp_path / ".claude" / "temp_log" / "permission_gate_trace.log"
         assert log.is_file()
         assert "outcome=allow" in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("tool", ["Read", "Grep", "Glob"])
+def test_read_directory_requires_bound_project_and_never_grants_edits(tmp_path, monkeypatch, tool):
+    project, other, shared = [tmp_path / name for name in ("alpha", "beta", "shared")]
+    for directory in (project, other, shared):
+        directory.mkdir()
+    child = project / "sub"
+    child.mkdir()
+    target = str(shared / "doc.txt")
+    saved = gate.policy.change_grant(project, gate.policy.grant_view(project)["revision"], str(shared), "read")
+    assert gate.decide(str(project), tool, target) != "allow"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+    assert gate.decide(str(child), tool, target) == "allow"
+    assert gate.decide(str(child), "Write", target) != "allow"
+    assert gate.decide(str(child), tool, str(shared / ".claude" / "settings.json")) != "allow"
+    assert gate.decide(str(child), tool, str(shared.parent / "shared-other" / "doc.txt")) != "allow"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(other))
+    assert gate.decide(str(project), tool, target) != "allow"
+    assert gate.policy.change_grant(project, gate.policy.grant_view(project)["revision"], saved[0]['path'], 'remove') == []
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+    assert gate.decide(str(child), tool, target) != "allow"
+
+
+def test_project_cannot_expand_global_approval(tmp_path, monkeypatch):
+    project = tmp_path / "p"
+    child = project / "nested"
+    child.mkdir(parents=True)
+    monkeypatch.setenv('CLAUDE_PROJECT_DIR', str(project))
+    key = 'REMY_PERMISSION_SUITE_READ'
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path / 'home'))
+    remy_config.save_config(remy_config.user_config_path(), {key:'false'})
+    _write_project_config(project, {key:'true'})
+    assert gate.decide(str(child), 'Read', str(tmp_path / 'home' / '.claude' / 'skills' / 's' / 'SKILL.md')) != 'allow'
+    assert gate.policy.switches(project)[key] == {'enabled':False,'source':'user'}
+    assert gate.decide(str(child), 'Write', '../.claude/temp_task/task.json') == 'allow'
+    for path in ('../.claude/temp_task/experiment.py','../.claude/temp_other/task.json','../.claude/settings.json'):
+        assert gate.decide(str(child), 'Write', path) != 'allow'
+    _write_project_config(project, {'REMY_PERMISSION_GATE':'false'})
+    monkeypatch.setenv('REMY_PERMISSION_GATE','true')
+    assert gate.decide(str(child), 'Read', '../.claude/temp_task/task.json') == 'skip:disabled'
+
+
+def test_invalid_config_and_corrupt_grant_never_approve(tmp_path,monkeypatch):
+    root=tmp_path/'workspace'
+    root.mkdir()
+    monkeypatch.setenv('CLAUDE_PROJECT_DIR',str(root))
+    path=gate.policy._store(root)
+    path.parent.mkdir(parents=True)
+    path.write_text('{',encoding='utf-8')
+    assert gate.decide(str(root),'Read',str(tmp_path/'x')) == 'skip:invalid_policy'
+    _write_project_config(root, {'REMY_PERMISSION_GATE':'maybe'})
+    assert not gate.gate_enabled(str(root))

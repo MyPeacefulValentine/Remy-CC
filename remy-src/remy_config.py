@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 SCHEMA_VERSION = "1.0.0"
 CONFIG_FILE_NAME = "remy-config.json"
@@ -27,6 +27,10 @@ RESTART_SCOPES = ("immediate", "next_index", "next_session", "next_mcp_launch")
 
 class ConfigError(ValueError):
     """Raised when an explicit configuration operation finds invalid data."""
+
+
+class ConfigConflict(ConfigError):
+    """The settings viewed by the editor have since changed."""
 
 
 class ConfigLockTimeout(TimeoutError):
@@ -168,7 +172,9 @@ _FIELDS = (
     _field("REMY_TIMELINE_INJECT_VALUE", "TIMELINE_INJECT_VALUE", "text", "", "timeline", "Timeline filter value", "时间线过滤值", label_en="Timeline Filter Value", label_zh="时间线过滤值", restart_scope="next_session", allow_empty=True),
     _field("REMY_LANG", "REMY_LANG", "enum", "en", "system", "Remy output language", "Remy输出语言", label_en="Interface Language", label_zh="输出语言", restart_scope="next_session", advanced=False, options=("en", "zh-CN")),
     _field("REMY_BANNER_ENABLED", "REMY_BANNER_ENABLED", "bool", "true", "system", "Show the session-start banner", "显示会话启动横幅", label_en="Startup Banner", label_zh="启动横幅", restart_scope="next_session"),
-    _field("REMY_PERMISSION_GATE", None, "bool", "true", "system", "Auto-approve Edit/Write/Read and Grep/Glob permission prompts for project .claude/ system artifacts", "自动放行项目级.claude/系统工件的Edit/Write/Read及Grep/Glob权限弹窗", label_en="Permission Gate", label_zh="权限闸门", restart_scope="immediate", advanced=False),
+    _field("REMY_PERMISSION_GATE", None, "bool", "true", "permissions", "Let Remy answer matching file prompts for you. Turning this off leaves the decision to Claude Code, including for additional directories.", "仅代你确认下方选定的文件操作。关闭后，额外只读目录也暂停自动批准，交由 Claude Code 判断。", label_en="Let Remy approve selected files", label_zh="让 Remy 代为确认部分文件操作", restart_scope="immediate", advanced=False),
+    _field("REMY_PERMISSION_ARTIFACTS", None, "bool", "true", "permissions", "Read or update named files in this project’s .claude folder, such as the project tree and history. In temp_task, only JSON files and .active_packet qualify for writes.", "例如读取或更新项目的 .claude/project_tree.md 和历史报告。temp_task 中只包括 JSON 文件和 .active_packet 的写入。", label_en="Maintain project records", label_zh="读写项目目录树、任务包和报告", restart_scope="immediate", advanced=True),
+    _field("REMY_PERMISSION_SUITE_READ", None, "bool", "true", "permissions", "Read or search skills, hooks and output-styles under ~/.claude. Does not approve edits or execution.", "只读或搜索 ~/.claude 下的 skills、hooks 和 output-styles。不会批准修改或执行脚本。", label_en="Read installed skills and hooks", label_zh="查阅已安装的技能和钩子", restart_scope="immediate", advanced=True),
     _field("REMY_DAEMON_AUTOSTART", None, "bool", "true", "system", "Idempotently start the resident daemon at session start", "会话启动时幂等拉起常驻daemon", label_en="Daemon Autostart", label_zh="daemon自启动", restart_scope="next_session", advanced=False),
     _field("REMY_REPO_AUDIT_ROOT", "REPO_AUDIT_ROOT", "path", "~/claude_audit", "system", "Repository audit sandbox root", "仓库审计沙盒根目录", label_en="Audit Sandbox Root", label_zh="审计沙盒根目录", restart_scope="immediate", path_base="user"),
     _field("REMY_STRUCT_SCAN_TIMEOUT", "STRUCT_SCAN_TIMEOUT", "int", "60", "system", "Lifecycle structural scan timeout in seconds", "生命周期结构扫描超时秒数", label_en="Structural Scan Timeout", label_zh="结构扫描超时", unit_en="seconds", unit_zh="秒", restart_scope="next_session", minimum=10, maximum=300),
@@ -197,6 +203,7 @@ GROUPS = (
     {"id": "mcp", "label_en": "MCP Queries", "label_zh": "MCP查询"},
     {"id": "summary", "label_en": "Summary System", "label_zh": "摘要系统"},
     {"id": "timeline", "label_en": "Timeline", "label_zh": "时间线"},
+    {"id": "permissions", "label_en": "Permissions", "label_zh": "权限与访问"},
     {"id": "system", "label_en": "System", "label_zh": "系统"},
 )
 
@@ -253,7 +260,20 @@ _WARNED_DIAGNOSTICS: set[str] = set()
 
 
 def user_config_path() -> Path:
-    return Path.home() / ".claude" / CONFIG_FILE_NAME
+    configured = os.getenv("CLAUDE_CONFIG_DIR")
+    if not configured:
+        return Path.home() / ".claude" / CONFIG_FILE_NAME
+    directory = Path(configured)
+    if not directory.is_absolute():
+        raise ConfigError("CLAUDE_CONFIG_DIR must be absolute")
+    return directory / CONFIG_FILE_NAME
+
+
+def check_project_target(target: Path) -> None:
+    user = user_config_path()
+    if (target.resolve() == user.resolve() or
+            (target.exists() and user.exists() and target.samefile(user))):
+        raise ConfigError("Project settings overlap user settings; use global mode")
 
 
 def project_config_path(project_root: Path | str) -> Path:
@@ -387,8 +407,8 @@ def _resolve_path(spec: FieldSpec, value: Any, project_root: Optional[Path]) -> 
     return value
 
 
-def load_config(project_root: Optional[Path | str] = None, strict: bool = False) -> ConfigSnapshot:
-    root = Path(project_root).resolve() if project_root is not None else discover_project_root()
+def load_config(project_root: Optional[Path | str] = None, strict: bool = False, *, include_project: bool = True) -> ConfigSnapshot:
+    root = (Path(project_root).resolve() if project_root is not None else discover_project_root()) if include_project else None
     user_data = _load_file(user_config_path(), strict=strict, project=False)
     project_data = (
         _load_file(project_config_path(root), strict=strict, project=True)
@@ -408,6 +428,19 @@ def load_config(project_root: Optional[Path | str] = None, strict: bool = False)
         if key in user_data.values:
             candidates.append(("user", user_data.values[key]))
         candidates.append(("default", spec.default))
+        # A project may withdraw automatic approval but cannot restore a user veto.
+        if spec.group == "permissions":
+            for scope, candidate in candidates:
+                try:
+                    enabled = _coerce(spec, candidate)
+                except ConfigError:
+                    if strict:
+                        raise
+                    diagnostics.append(f"Invalid permission switch {key} (source={scope})")
+                    enabled = False
+                if not enabled:
+                    candidates = [(scope, "false")]
+                    break
         for source, raw in candidates:
             try:
                 value = _coerce(spec, raw)
@@ -607,11 +640,18 @@ def save_config(
     clear_secrets: Iterable[str] = (),
     project: bool = False,
     timeout: float = CONFIG_LOCK_TIMEOUT,
+    check_current: Optional[Callable[[Mapping[str, str]], None]] = None,
 ) -> dict[str, Any]:
     target = Path(path)
+    if project:
+        check_project_target(target)
     with ConfigFileLock(target.parent, timeout=timeout):
+        if project:
+            check_project_target(target)
         document = read_document(target, strict=True, project=project) if target.exists() else {"schema_version": SCHEMA_VERSION, "values": {}}
         values = dict(document["values"])
+        if check_current is not None:
+            check_current(values)
         for key in remove_keys:
             if key in FIELD_SPECS:
                 values.pop(key, None)
@@ -628,6 +668,8 @@ def save_config(
             _coerce(spec, raw)
             values[key] = raw
         output = {"schema_version": SCHEMA_VERSION, "values": values}
+        if project:
+            check_project_target(target)
         _atomic_write_json(target, output)
         read_document(target, strict=True, project=project)
         with _CACHE_LOCK:
@@ -637,16 +679,17 @@ def save_config(
         return output
 
 
+def reset_keys(include_secrets: bool) -> tuple[str, ...]:
+    return tuple(key for key, spec in FIELD_SPECS.items()
+                 if spec.group != "permissions" and (include_secrets or key not in SECRET_KEYS))
+
+
 def reset_non_secret_values(path: Path | str, *, project: bool = False) -> dict[str, Any]:
-    return save_config(
-        path,
-        remove_keys=(key for key in FIELD_SPECS if key not in SECRET_KEYS),
-        project=project,
-    )
+    return save_config(path, remove_keys=reset_keys(False), project=project)
 
 
 def reset_known_values(path: Path | str, *, project: bool = False) -> dict[str, Any]:
-    return save_config(path, remove_keys=FIELD_SPECS.keys(), project=project)
+    return save_config(path, remove_keys=reset_keys(True), project=project)
 
 
 def legacy_values_from_settings(settings: Mapping[str, Any], *, project: bool = False) -> dict[str, str]:
@@ -681,6 +724,8 @@ def migrate_settings_file(
 ) -> dict[str, Any]:
     settings_target = Path(settings_path)
     config_target = Path(target_path)
+    if project:
+        check_project_target(config_target)
     if not settings_target.exists():
         return {"migrated": (), "removed": (), "backup": None}
     try:

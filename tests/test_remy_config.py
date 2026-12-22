@@ -24,6 +24,10 @@ def _write(path, values, schema="1.0.0"):
 def config_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
+    monkeypatch.delenv('REMY_CC_HOME', raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     for key in remy_config.FIELD_SPECS:
         monkeypatch.delenv(key, raising=False)
@@ -51,9 +55,9 @@ def test_registry_owns_llm_defaults(config_home):
 def test_registry_ui_metadata_contract(config_home):
     _ = config_home
     registry = remy_config.registry_for_ui()
-    assert len(registry) == 62
+    assert len(registry) == 64
     group_ids = [group["id"] for group in remy_config.GROUPS]
-    assert group_ids == ["llm_api", "index_generation", "injection", "mcp", "summary", "timeline", "system"]
+    assert group_ids == ["llm_api", "index_generation", "injection", "mcp", "summary", "timeline", "permissions", "system"]
     counts = {group_id: 0 for group_id in group_ids}
     for row in registry:
         counts[row["group"]] += 1
@@ -64,7 +68,8 @@ def test_registry_ui_metadata_contract(config_home):
         "mcp": 9,
         "summary": 13,
         "timeline": 2,
-        "system": 10,
+        "permissions": 3,
+        "system": 9,
     }
     for row in registry:
         assert row["label_en"] and row["label_zh"]
@@ -126,8 +131,9 @@ def test_registry_ui_metadata_contract(config_home):
             "REMY_SYMBOL_SUMMARY_MODE", "REMY_SYMBOL_AUTO_SIZE_GUARD",
         ],
         "timeline": ["REMY_TIMELINE_INJECT_MODE", "REMY_TIMELINE_INJECT_VALUE"],
+        "permissions": ["REMY_PERMISSION_GATE", "REMY_PERMISSION_ARTIFACTS", "REMY_PERMISSION_SUITE_READ"],
         "system": [
-            "REMY_LANG", "REMY_BANNER_ENABLED", "REMY_PERMISSION_GATE",
+            "REMY_LANG", "REMY_BANNER_ENABLED",
             "REMY_DAEMON_AUTOSTART", "REMY_REPO_AUDIT_ROOT",
             "REMY_STRUCT_SCAN_TIMEOUT", "REMY_FULL_SCAN_TIMEOUT",
             "REMY_UPDATE_TIMEOUT",
@@ -386,3 +392,18 @@ def test_user_config_platform_permission_contract(config_home, monkeypatch):
     else:
         remy_config.save_config(path, {"REMY_LANG": "en"})
         assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_project_alias_cannot_replace_user_settings(config_home, tmp_path):
+    user = remy_config.user_config_path()
+    _write(user, {'REMY_PERMISSION_GATE':'false'})
+    target = tmp_path / 'project' / '.claude' / 'remy-config.json'
+    target.parent.mkdir(parents=True)
+    try:
+        target.hardlink_to(user)
+    except OSError:
+        pytest.skip('hard links unavailable')
+    with pytest.raises(remy_config.ConfigError):
+        remy_config.save_config(target, remove_keys=['REMY_PERMISSION_GATE'], project=True)
+    assert target.samefile(user)
+    assert remy_config.read_document(user)['values']['REMY_PERMISSION_GATE'] == 'false'

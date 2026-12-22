@@ -5,11 +5,9 @@
 //!
 //! Flow: probe the latest release; compare versions (one shared sequence
 //! from v2.0.0); download `remy-cc-{tag}-{target}` plus its `.sha256`;
-//! verify; extract; sanity-run the new binary; swap it into
-//! `~/.remy-cc/bin` (rename-and-replace, the displaced image goes to the
-//! pending-deletes register); run the new binary's own
-//! `install --non-interactive`; restart the daemon when one was running.
-//! Any failure before the swap leaves the local installation unchanged.
+//! verify; extract; run `install --non-interactive` from staging so its
+//! installation lock covers both conflict checks and binary deployment.
+//! Restart a previously running daemon only after the installer succeeds.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -17,11 +15,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::lock;
-use super::pending::{self, PendingDeletes};
+use super::resolve_roots;
 use super::settings;
 use super::storage;
-use super::{resolve_roots, InstallError};
 
 const REPO: &str = "MyPeacefulValentine/Remy-CC";
 const DEFAULT_TIMEOUT_SECONDS: u64 = 30;
@@ -193,34 +189,24 @@ pub(crate) fn run_update() -> ExitCode {
             false
         }
     };
-    let deployed = roots.remy_root.join(super::BIN_DIR).join(exe_name);
-    {
-        // Scope ends before the child install run, which takes the same lock.
-        let _lock = match lock::acquire(&roots.remy_root) {
-            Ok(lock) => lock,
-            Err(error) => {
-                eprintln!("remy-cc update: {error}");
-                return ExitCode::from(1);
-            }
-        };
-        let pending = PendingDeletes::new(&roots.claude_root, &roots.remy_root);
-        if let Err(error) = swap_binary(&new_binary, &deployed, &pending) {
-            eprintln!("remy-cc update: {error}");
-            return ExitCode::from(1);
-        }
-    }
-    println!("remy-cc update: binary replaced; running the new installer");
-
-    let install_status = Command::new(&deployed)
+    println!("remy-cc update: running the verified installer from staging");
+    match Command::new(&new_binary)
         .args(["install", "--non-interactive"])
-        .status();
-    match install_status {
+        .status()
+    {
         Ok(status) if status.success() => {}
+        Ok(status) if status.code() == Some(i32::from(super::POST_INSTALL_FAILED)) => {
+            eprintln!("remy-cc update: new version installed, configuration incomplete. Correct the errors and run remy-cc install --non-interactive; update will not repair a same-version installation.");
+            if daemon_was_running {
+                eprintln!("After installation succeeds run remy-cc restart, then remy-cc verify.");
+            } else {
+                eprintln!("After installation succeeds run remy-cc verify.");
+            }
+            return ExitCode::from(super::POST_INSTALL_FAILED);
+        }
         Ok(status) => {
             eprintln!(
-                "remy-cc update: the new installer exited with {}; rerun {} install",
-                status.code().unwrap_or(1),
-                deployed.display()
+                "remy-cc update: installer failed ({status}); resolve the reported conflict and check remy-cc verify. If the binary changed, repair with remy-cc install --non-interactive; otherwise retry update"
             );
             return ExitCode::from(1);
         }
@@ -231,10 +217,11 @@ pub(crate) fn run_update() -> ExitCode {
     }
 
     if daemon_was_running {
+        let deployed = roots.remy_root.join(super::BIN_DIR).join(exe_name);
         match Command::new(&deployed).arg("restart").status() {
             Ok(status) if status.success() => println!("remy-cc update: daemon restarted"),
             _ => {
-                eprintln!("remy-cc update: daemon restart failed; run: remy-cc daemon restart");
+                eprintln!("remy-cc update: daemon restart failed; run: remy-cc restart");
                 return ExitCode::from(1);
             }
         }
@@ -466,42 +453,6 @@ fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Rename-and-replace: the new binary lands next to the target,
-/// the displaced image is renamed aside and registered for deferred
-/// deletion, and the new file is renamed into place.
-pub(crate) fn swap_binary(
-    new_binary: &Path,
-    deployed: &Path,
-    pending: &PendingDeletes,
-) -> Result<(), InstallError> {
-    let parent = deployed
-        .parent()
-        .ok_or_else(|| InstallError::runtime("deployed binary has no parent directory"))?;
-    std::fs::create_dir_all(parent).map_err(|error| {
-        InstallError::runtime(format!("cannot prepare {}: {error}", parent.display()))
-    })?;
-    let incoming = deployed.with_extension(format!("new-{}", std::process::id()));
-    std::fs::copy(new_binary, &incoming)
-        .map_err(|error| InstallError::runtime(format!("cannot stage the new binary: {error}")))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&incoming, std::fs::Permissions::from_mode(0o755));
-    }
-    if deployed.exists() {
-        let aside = pending::aside_path(deployed);
-        std::fs::rename(deployed, &aside).map_err(|error| {
-            let _ = std::fs::remove_file(&incoming);
-            InstallError::runtime(format!("cannot move the running image aside: {error}"))
-        })?;
-        if let Some(warning) = pending.register_or_warn(&aside) {
-            eprintln!("  [!] {warning}");
-        }
-    }
-    std::fs::rename(&incoming, deployed)
-        .map_err(|error| InstallError::runtime(format!("cannot activate the new binary: {error}")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,28 +588,5 @@ mod tests {
         let extracted =
             extract_binary(&archive_path, "remy-cc.exe", staging.path()).expect("extract");
         assert_eq!(std::fs::read(extracted).expect("read"), b"fake-binary");
-    }
-
-    #[test]
-    fn swap_binary_displaces_the_old_image_and_registers_it() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let claude = dir.path().join("claude");
-        let remy = dir.path().join("remy");
-        std::fs::create_dir_all(&claude).expect("claude");
-        std::fs::create_dir_all(remy.join("bin")).expect("bin");
-        let deployed = remy.join("bin").join("remy-cc.exe");
-        std::fs::write(&deployed, b"old").expect("old");
-        let new_binary = dir.path().join("incoming.exe");
-        std::fs::write(&new_binary, b"new").expect("new");
-        let pending = PendingDeletes::new(&claude, &remy);
-
-        swap_binary(&new_binary, &deployed, &pending).expect("swap");
-
-        assert_eq!(std::fs::read(&deployed).expect("read"), b"new");
-        let register = storage::load_json(&remy.join("install").join("pending_deletes.json"))
-            .expect("register");
-        let entries = register["paths"].as_array().expect("paths");
-        assert_eq!(entries.len(), 1);
-        assert!(entries[0].as_str().expect("entry").contains("old-"));
     }
 }

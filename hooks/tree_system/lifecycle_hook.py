@@ -119,15 +119,19 @@ def _get_version():
 
 
 def generate_language_md(cwd=None):
-    lang = str(remy_config.load_config(cwd, strict=False).get("REMY_LANG", "en"))
+    # Installed directives belong to sync-language. A project must never rewrite a global file.
+    config = remy_config.load_config(strict=False, include_project=False)
+    lang = str(config.get("REMY_LANG", "en"))
     directive = LANGUAGE_DIRECTIVES.get(lang, LANGUAGE_DIRECTIVES["en"])
-    claude_home = os.path.join(os.path.expanduser("~"), ".claude")
-    lang_path = os.path.join(claude_home, "language.md")
+    lang_path = remy_config.user_config_path().parent / "language.md"
     try:
-        with open(lang_path, 'w', encoding='utf-8', newline='\n') as f:
+        with lang_path.open('x', encoding='utf-8', newline='\n') as f:
             f.write(directive + "\n")
-    except Exception as e:
-        print(f"[LifecycleHook] Failed to generate language.md: {e}", file=sys.stderr)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        print(f"[LifecycleHook] Failed to generate language.md: {exc}", file=sys.stderr)
+
 
 def find_daemon_binary():
     """Locate remy-cc: a development-tree build wins over the deployed copy."""

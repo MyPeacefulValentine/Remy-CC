@@ -81,7 +81,7 @@ Remy 不追求全自动化或多智能体协作；非只读类技能需要用户
 | 工具前置检查 | 部分工具调用前 | 保留输入，检查任务包引用、项目外写目标及 general-purpose 代理启动；提醒 cwd 差异，不自动换目录；辅助上下文不批准调用 |
 | 逻辑富化 | Read/Grep/Glob 执行前 | 直读逻辑索引提供调用关系；经 IPC 协调相关扫描作业但不等待完成，在可用时报告观察到的作业新鲜度。`Read` 声明了可用 `limit` 时正文收窄到与该区段重叠的符号；其他工具及不可用的声明仍按文件级概览回答 |
 | 脏文件追踪 | Edit/Write 执行后 | 经 IPC 向 daemon 提交被修改路径的后台增量扫描；失败输出诊断并跳过提交，不回退到本地脏文件队列 |
-| 权限闸门 | Edit/Write/Read 及 Grep/Glob 权限决策时 | 自动放行针对项目级 `.claude/` 系统工件（temp 目录、history、生成的树与索引文件）、`~/.claude/projects/<slug>/memory/` 下的项目记忆文件（搜索工具可指向 memory 目录本身）及系统临时目录内文件的 Edit/Write/Read 与 Grep/Glob（搜索）弹窗；对 `~/.claude/` 下套件部署工件（skills/output-styles/hooks）额外放行只读工具；项目 settings 前缀不由此钩子自动批准，是否询问仍由原生规则和其他扩展决定；可用 `REMY_PERMISSION_GATE` 关闭 |
+| 文件自动批准 | Edit / Write / Read / Grep / Glob 需要权限决定时 | 仅对指定的项目辅助文件、已安装工具的读取及本机登记的只读目录按设置代为确认。未匹配时交给宿主，不等同于拒绝。 |
 | 生命周期管理 | 会话启动/结束、上下文压缩前 | 重新生成项目树快照和语言指令文件；触发全量结构扫描以刷新符号行号和调用图；会话启动时幂等拉起常驻 daemon（已运行实例不受影响；可用 `REMY_DAEMON_AUTOSTART` 关闭）；记录会话根锚点，cwd 漂移时保持 `.claude/` 工件位置不变 |
 | 子代理语言注入 | 子代理启动时 | 向每个子代理的上下文注入配置的响应语言指令 |
 | CWD 防护 | 工作目录变化时 | cwd 偏离锚定会话根时向用户发终端提醒；工件写入始终锚定会话根 |
@@ -149,7 +149,34 @@ Remy 不追求全自动化或多智能体协作；非只读类技能需要用户
 
 影响判断的陈述使用 `[✓]`、`[~]`、`[?]`、`[×]`，需要区分已有依据时可写为 `[~｜源码+实测]`。问题主类仍为文字 `[事实问题]`、`[用户决定]`；当前只读查证或实验验证方式仅在有助于区分时附加，表格已有方法列时不重复。plan、debug、CI 诊断及 insight 报告使用这套共享语义。insight 新 finding schema 使用 `evidence_state`；旧 JSON 可以重渲染，但保留未按新规则复核的说明，不把数字评分转为已验证。
 
-`~/.claude/plans/` 与当前工作区 `plans/` 中的 Markdown 计划文件修改，可由权限 hook 按限定路径自动批准。这条规则不增加其他文件类型或 shell 的权限，仍须符合当前模式和授权范围。
+### 权限与访问
+
+`remy-cc config` 编辑用户默认值，`remy-cc config --path <项目根目录>` 编辑项目设置。在「权限与访问」先查看谁会要求确认。项目模式下可用「读取源码」「修改项目外文件」「更新目录树」三个示例试算，也可输入自己的路径。全局布尔值使用开关，项目可选择继承、开启或关闭；在此组里任一来源关闭都有效，项目不能覆盖用户或环境的关闭设置。文件自动批准总开关关闭时，所有类别和额外目录都暂停。普通开关需要保存；侧栏开关与额外目录各自单独保存，重置普通参数不更改它们。
+
+- 「让 Remy 代为确认部分文件操作」是总开关（`REMY_PERMISSION_GATE`）。展开「选择可代为确认的操作」可分别设置以下两类。总开关只管 Remy 自动批准，不关闭越界写入确认、代理确认或任务包检查。关闭不保证弹窗，开启也不保证宿主放行。
+- `REMY_PERMISSION_ARTIFACTS`：仅匹配列出的项目工件，不再按 `temp_` 前缀自动批准。`.claude/temp_task/` 只为 JSON 和 `.active_packet` 提供写入例外，不用来存脚本。系统临时目录、任意项目记忆不再整类自动批准。
+- `REMY_PERMISSION_SUITE_READ`：只读用户 `.claude` 下的 `skills/`、`hooks/`、`output-styles/`。
+
+`plans/` 只是普通目录，名称和 Markdown 扩展名都不构成授权。旧预览的 `REMY_PERMISSION_PLANS` 已不参与判断；宿主已有的独立规则不受影响。
+
+「Remy 会怎么处理这个文件？」使用已保存的设置模拟 Remy 的文件路径判断，相对路径以页面指定项目为准。不会运行工具，不模拟任务包、原生权限、插件或 Shell，也不是操作系统沙箱。实际钩子优先使用宿主的 `CLAUDE_PROJECT_DIR`，其次为会话锚点，均缺失时仅使用事件工作目录。相对工具参数始终相对事件工作目录解析。
+
+#### 哪些项目能读取这个目录？
+
+| 需求 | 在哪里操作 | 影响 |
+| --- | --- | --- |
+| 让多个项目查阅公共 SDK | 全局 → 公共只读目录 → 添加公共目录 | 适用于此用户的所有现有及未来项目，默认列表为空 |
+| 单个项目不继承公共目录 | 项目 → 公共只读目录 → 仅此项目停用 | 不改变其他项目。可恢复继承；移除后重新添加同一路径仍记住停用选择 |
+| 只给当前项目额外资料 | 项目 → 只在此项目中读取 | 只在本机登记，不向项目配置写入授权 |
+| 查看或撤销已有项目授权 | 全局 → 项目专属授权 → 展开项目 → 撤销 | 仅撤销所选条目，不删除文件；项目已移动也可撤销旧登记 |
+
+目录授权只让 Remy 对 `Read/Grep/Glob` 请求提供自动批准，不授予写入权限，也不替代操作系统隔离。实际请求须由宿主提供匹配的 `CLAUDE_PROJECT_DIR`。只添加可整体共享且没有敏感文件的本地目录，目录搜索不做逐文件隔离。只接受现有的本地绝对目录，不接受根目录、主目录、链接重定向和互相包含的公共目录。公共与项目专属授权独立：停用公共目录不撤销单独登记的授权，撤销项目授权也不阻止其他规则批准读取。用项目页面的路径检查查看匹配来源。
+
+目录变更单独确认并立即保存。公共授权保存在 `<Remy 根>/policies/shared.json`，项目专属授权与停用选择保存在 `<Remy 根>/policies/projects/<项目规范路径摘要>.json`。Remy 根默认是 `~/.remy-cc`，自定义安装使用绝对路径 `REMY_CC_HOME`；请让宿主、安装器和后台服务使用同一组目录变量。公共列表和每个项目的专属列表分别最多 32 项。移动项目后需在新位置重新登记。
+
+普通重置保留权限开关、目录授权和侧栏注册。恢复项目继承只移除明确选择的覆盖项；过期页面不能覆盖较新的配置。遇到冲突时先保留草稿并刷新核对。不要将用户配置目录当作项目配置目标。
+
+全新安装不再写入整工具 `allow`，仅加入模板中限定的套件规则。重装与升级保留原生规则，不补回撤销项，也不会清掉旧版曾授予的整工具权限。检查原生授权请使用宿主权限设置。安装器仍会拒绝覆盖已修改的受管代码或失去归属的钩子注册。
 
 ### 开发与测试
 
@@ -259,7 +286,7 @@ remy-cc install --lang zh-CN     # 简体中文
 
 安装器执行以下操作：
 - 将嵌入的 Claude Code 工件（hooks、skills、output styles、根协议文件与被委派的 Python CLI）部署到 `~/.claude/`，并把二进制自身拷贝到 `~/.remy-cc/bin/`
-- 在 v4 manifest（`~/.remy-cc/install/manifest.json`）中以根标识（`claude` 或 `remy`）、根内相对路径和 SHA-256 记录每个受管理文件；`artifact_sha256` 记录下载资产的哈希（本地构建安装记 `null`）
+- 在 v4 manifest（`~/.remy-cc/install/manifest.json`）中以根标识（`claude` 或 `remy`）、根内相对路径和 SHA-256 记录每个受管理文件；`artifact_sha256` 为可选元数据，未提供时为 `null`，不能据此推断下载校验结果
 - 就地迁移 install.py 时代（v3）的安装：旧 manifest 只读取一次作为迁移输入，过时文件（含已退役的 Python shim）按 manifest 差集删除，提交后删除 v3 manifest
 - 以二进制绝对路径注册 `hook dirty` 与 `hook enrich`，并将 remy-index MCP 服务器注册到 `~/.claude.json`
 - 将受管理的钩子、权限和缺少的默认值合并到 `~/.claude/settings.json`，只有主动启用侧栏才注册其加载目录。
@@ -268,7 +295,7 @@ remy-cc install --lang zh-CN     # 简体中文
 
 **从 v1.x 安装（2.0 之前，install.py 时代）升级：** 预检发现不属于本安装器的文件时（旧安装器的部署物，或与受管理路径同名的用户自建文件），安装器会列出全部冲突路径而不是直接覆盖。若旧安装清单（`~/.claude/.installer_manifest.json`）存在且可解析，会先询问是否清理旧安装：与旧记录逐字节一致的文件被删除（引用被删脚本的 `settings.json` 失效 hook 条目一并移除），无法核验的条目保留并列报，旧清单改名为 `.bak`。剩余冲突可选择备份为 `.bak` 后覆盖——每一步均为 `[y/N]` 提问且默认拒绝；拒绝即打印完整清单与检查指引后退出，不修改任何文件。非交互运行不会修改冲突文件：仅列报后退出。
 
-卸载支持 `--purge-state`，用于删除 `~/.remy-cc/` 引擎状态，同时保留所有项目索引。
+普通卸载保留本机目录授权；在同一根目录重装时，已有授权可能重新生效。`--purge-state` 会删除整个 Remy 状态根（包括策略、日志及其他引擎状态）。请先核对 `REMY_CC_HOME` 为专用目录，项目索引应放在其外。
 
 ### 会话导航侧栏（预览，默认关闭）
 
@@ -292,10 +319,15 @@ remy-cc sidebar disable
 | :--- | :--- |
 | `remy-cc sidebar status\|enable\|disable` | 查看或切换全局会话导航侧栏的注册，返回 JSON。 |
 | `remy-cc install [--lang en\|zh-CN] [--non-interactive] [--with-session-sidebar]` | 幂等自安装：部署嵌入的 Claude Code 工件与二进制自身、合并 settings、注册 MCP，并把 v3 manifest 迁移到 v4 契约（schema 4、Rust 单 owner、`artifact_sha256`、无 `hook_mode`） |
-| `remy-cc update` | 从最新 GitHub release 自更新：sha256 校验强制且失败硬拒绝；gh CLI 可用时机会性验证 provenance attestation；在用映像经 rename-and-replace 替换，daemon 原本运行时自动重启 |
+| `remy-cc update` | 从最新 GitHub Release 更新。必须通过 SHA-256 校验；gh CLI 可用时尝试验证构建来源。已校验的新版安装器从临时目录运行，先检查文件冲突，再替换已安装内容。后台服务原本在运行时，仅在安装成功后重启。 |
+| `remy-cc sync-language` | 从已安装程序读取已保存的用户语言，在安装锁内同步技能描述、语言指令、侧栏运行配置及文件清单。全局界面切换语言时自动调用。 |
 | `remy-cc verify` / `remy-cc uninstall [--yes] [--purge-state]` | v4 manifest 哈希对账与按 manifest 精确卸载（默认保留项目数据、用户 settings 条目与引擎状态） |
 | `remy-cc restart` / `remy-cc logs [--tail N] [--follow]` | systemctl 语义的 daemon 重启（未运行时等于 start）；daemon 日志读取 |
 | `remy-cc summary-rebuild\|summary-audit\|summary-vacuum` | 委派部署侧 Python CLI 执行（Python 3.10+ 为运行前置） |
+
+v2.4.0 自带的更新器会先替换二进制，再运行新版安装器。从 v2.4.0 首次迁移到采用新顺序的版本时，请用发行版引导脚本，或直接从已校验的新版二进制运行 `install --non-interactive`，不要先手工替换已安装的程序。如果后台服务原本在运行，安装成功后执行 `remy-cc restart`。
+
+若 `install` 或新版 `update` 返回 `3`，表示程序已部署，但后续配置未完成。先检查报错文件并保留本地修改，再用已安装程序执行 `remy-cc install --non-interactive`。如后台服务先前在运行，执行 `remy-cc restart`，再执行 `remy-cc verify`。验证包含 MCP 注册命令与参数；同版本 `update` 不会执行修复。详见[2.4.1 发行说明](docs/releases/v2.4.1.md)。
 
 ### 命令与配置
 
@@ -312,7 +344,7 @@ remy-cc sidebar disable
 
 rust 扫描器是唯一的生产 provider。daemon 启动时，状态库若无已发布的 rust 行——全新库或携带历史 python 行——会触发两级探针（版本握手 + 内嵌微语料扫描）；只有验证通过的二进制才会发布，实际发布会对每个已注册项目提交一个后台全量重扫作业。验证失败不发布任何 provider，并在 `remy-cc status --json` 中给出诊断。
 
-配置编辑器只管理Python运行时Remy参数。Claude Code凭据和技能协议参数继续由Claude设置管理。项目配置继承用户值，并可覆盖单个非密钥字段。
+设置页管理 Remy 参数、随包侧栏、公共及项目专属只读目录。宿主凭据与原生权限仍由 Claude Code 管理。
 
 ---
 

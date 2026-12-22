@@ -109,10 +109,16 @@ pub(crate) fn install(params: &InstallParams) -> Result<InstallReport, InstallEr
         None => None,
     };
 
+    if old_manifest.is_none() && params.remy_root.join("policies").is_dir() {
+        report.warnings.push("Existing local permission policies were retained. Review read grants in remy-cc config before use.".into());
+    }
     if let Some(reg) = old_manifest.and_then(|m| m.settings_claim.sidebar.as_ref()) {
         reg.check_owner(&params.claude_root, &params.remy_root)?;
     }
-    let mut planned = plan_contents(params)?;
+    super::interact::language_document(&params.claude_root).map_err(io_error)?;
+    let python = sidebar_python(params).unwrap_or_default();
+    let mut planned = plan_contents(&params.language, python)?;
+    let mut alternate = None;
     let exe_name = settings::managed_exe_name(&params.remy_root);
     planned.push(plan_binary(params, exe_name)?);
     match &params.python {
@@ -162,10 +168,22 @@ pub(crate) fn install(params: &InstallParams) -> Result<InstallReport, InstallEr
             (None, _) => true,
             (Some(disk), _) if *disk == file.digest => false,
             (Some(disk), Some(old)) if *disk == old.sha256 => true,
+            (Some(disk), Some(old)) if is_localized(&file.path)
+                && old_manifest.is_some_and(|m| m.suite_version == "2.4.0") => {
+                if alternate.is_none() {
+                    let lang = if params.language == "en" {"zh-CN"} else {"en"};
+                    alternate = Some(plan_contents(lang, python)?);
+                }
+                if !legacy_language_match(file, disk, old, alternate.as_deref().unwrap_or_default()) {
+                    return Err(InstallError::runtime(format!("managed file has local changes: {}; back up and restore the installed version before retrying", target.display())));
+                }
+                true
+            }
             (Some(_), Some(_)) => {
-                return Err(InstallError::runtime(
-                    "a managed target changed after preflight",
-                ))
+                return Err(InstallError::runtime(format!(
+                    "managed file has local changes: {}; save your changes and restore the installed version before retrying",
+                    target.display()
+                )))
             }
             (Some(disk), None) => {
                 let approved = params
@@ -213,9 +231,10 @@ pub(crate) fn install(params: &InstallParams) -> Result<InstallReport, InstallEr
             None => {}
             Some(disk) if disk == record.sha256 => obsolete.push(target),
             Some(_) => {
-                return Err(InstallError::runtime(
-                    "an obsolete managed target was modified",
-                ))
+                return Err(InstallError::runtime(format!(
+                    "obsolete managed file has local changes: {}; save your changes and restore the installed version before retrying",
+                    target.display()
+                )))
             }
         }
     }
@@ -370,6 +389,23 @@ pub(crate) fn verify(claude_root: &Path, remy_root: &Path) -> Vec<String> {
         }
     };
     if let Some(manifest) = &manifest {
+        let language = super::interact::existing_config_lang(claude_root);
+        if installed_language_mismatch(manifest, &language) {
+            warnings.push("language files are out of sync; run remy-cc sync-language".into());
+        }
+        let mcp_ok = mcp_template(claude_root, remy_root).is_ok_and(|template| {
+            storage::load_json(&mcp_path(claude_root)).is_ok_and(|doc| {
+                template.as_object().is_some_and(|servers| {
+                    servers.iter().all(|(name, entry)| {
+                        let current = &doc["mcpServers"][name];
+                        current["command"] == entry["command"] && current["args"] == entry["args"]
+                    })
+                })
+            })
+        });
+        if !mcp_ok {
+            warnings.push("MCP registration missing or changed; inspect .claude.json before running remy-cc install --non-interactive".into());
+        }
         for record in &manifest.files {
             let target = root_for(claude_root, remy_root, &record.root).join(&record.path);
             match storage::sha256_file(&target) {
@@ -417,7 +453,7 @@ pub(crate) fn verify(claude_root: &Path, remy_root: &Path) -> Vec<String> {
     if let Some(running) = running_daemon_version(remy_root, &mut warnings) {
         if running != env!("CARGO_PKG_VERSION") {
             warnings.push(format!(
-                "daemon runs {running} but this binary is {}; run remy-cc daemon restart",
+                "daemon runs {running} but this binary is {}; run remy-cc restart",
                 env!("CARGO_PKG_VERSION")
             ));
         }
@@ -476,7 +512,7 @@ pub(crate) fn uninstall(
         match crate::single_instance::is_held(&run_dir) {
             Ok(true) => {
                 return Err(InstallError::runtime(
-                    "daemon must be stopped before uninstall; run: remy-cc daemon stop",
+                    "daemon must be stopped before uninstall; run: remy-cc stop",
                 ))
             }
             Ok(false) => {}
@@ -555,6 +591,9 @@ pub(crate) fn uninstall(
         let manifest_file = manifest::manifest_path(remy_root);
         remove_or_defer(&manifest_file, &pending, &mut report.warnings);
     }
+    if !purge_state && remy_root.join("policies").is_dir() {
+        report.warnings.push(format!("Local permission policies retained in {}. Reinstalling here can re-enable previous read grants.", remy_root.join("policies").display()));
+    }
     if purge_state {
         match fs::remove_dir_all(remy_root) {
             Ok(()) => {}
@@ -578,12 +617,190 @@ fn sidebar_python(params: &InstallParams) -> Option<&str> {
         .filter(|p| Path::new(p).is_absolute())
 }
 
-fn plan_contents(params: &InstallParams) -> Result<Vec<PlannedFile>, InstallError> {
-    let language = params.language.as_str();
+fn installed_language_mismatch(manifest: &Manifest, language: &str) -> bool {
+    manifest.files.iter().any(|record| {
+        record.root == manifest::ROOT_CLAUDE
+            && record.path == "language.md"
+            && record.sha256 != storage::sha256_hex(language_directive(language).as_bytes())
+    })
+}
+
+fn language_directive(language: &str) -> &'static str {
+    if language == "zh-CN" {
+        "Always respond in Chinese-simplified\n"
+    } else {
+        "Always respond in English\n"
+    }
+}
+
+fn is_localized(path: &str) -> bool {
+    path == "language.md"
+        || path == sidebar::RUNTIME
+        || (path.starts_with("skills/") && path.ends_with("/SKILL.md"))
+}
+
+// The 2.4.0 UI wrote all SKILL.md lines using the platform newline, while
+// the installer replaced only the description with an LF-terminated line.
+fn legacy_language_match(
+    file: &PlannedFile,
+    disk: &str,
+    old: &FileRecord,
+    alternate: &[PlannedFile],
+) -> bool {
+    if file.path == sidebar::RUNTIME || !is_localized(&file.path) {
+        return false;
+    }
+    let Some(other) = alternate
+        .iter()
+        .find(|f| f.path == file.path && f.root == file.root)
+    else {
+        return false;
+    };
+    let mut baseline_known = false;
+    let mut generated_known = false;
+    for variant in [file, other] {
+        let Payload::Bytes(bytes) = &variant.payload else {
+            return false;
+        };
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        let lf = text.replace("\r\n", "\n");
+        baseline_known |=
+            old.sha256 == variant.digest || old.sha256 == storage::sha256_hex(lf.as_bytes());
+        if file.path == "language.md" {
+            generated_known |= disk == variant.digest;
+            continue;
+        }
+        let Some(index) = lf
+            .split_inclusive('\n')
+            .take(DESCRIPTION_SCAN_LINES)
+            .position(|line| line.starts_with("description: "))
+        else {
+            return false;
+        };
+        // A Windows release checkout can have CRLF in every line except the
+        // one that Rust generated. The new checkout need not have the same EOLs.
+        let mut mixed = String::new();
+        for (i, line) in lf.split_inclusive('\n').enumerate() {
+            if i == index {
+                mixed.push_str(line)
+            } else {
+                mixed.push_str(&line.replace('\n', "\r\n"))
+            }
+        }
+        baseline_known |= old.sha256 == storage::sha256_hex(mixed.as_bytes());
+        let generated = if cfg!(windows) {
+            lf.replace('\n', "\r\n")
+        } else {
+            lf
+        };
+        generated_known |= disk == storage::sha256_hex(generated.as_bytes());
+    }
+    baseline_known && generated_known
+}
+
+/// Only the installed binary may rewrite localized files identified by its manifest.
+pub(crate) fn sync_language(roots: &super::Roots) -> Result<usize, InstallError> {
+    let root = &roots.remy_root;
+    let _lock = lock::acquire(root)?;
+    let Some(LoadedManifest::Current(mut installed)) = manifest::load(root)? else {
+        return Err(InstallError::runtime(
+            "no current installation; run remy-cc install",
+        ));
+    };
+    let binary = std::env::current_exe().map_err(io_error)?;
+    let bin_path = format!("{}/{}", super::BIN_DIR, settings::managed_exe_name(root));
+    let digest = storage::sha256_file(&binary).map_err(io_error)?;
+    if installed.suite_version != env!("CARGO_PKG_VERSION")
+        || !installed
+            .files
+            .iter()
+            .any(|r| r.root == manifest::ROOT_REMY && r.path == bin_path && r.sha256 == digest)
+        || binary.canonicalize().map_err(io_error)?
+            != root.join(&bin_path).canonicalize().map_err(io_error)?
+    {
+        return Err(InstallError::runtime(
+            "use the matching installed binary for sync-language",
+        ));
+    }
+    if let Some(reg) = &installed.settings_claim.sidebar {
+        reg.check_owner(&roots.claude_root, root)?;
+    }
+    let config = storage::load_json(&roots.claude_root.join("remy-config.json"))?;
+    let language = match config
+        .get("values")
+        .and_then(Value::as_object)
+        .map(|m| m.get("REMY_LANG"))
+    {
+        Some(None) => "en",
+        Some(Some(Value::String(s))) if s == "zh-CN" || s == "en" => s,
+        _ => return Err(InstallError::metadata("invalid language configuration")),
+    };
+    let python = if let Some(record) = installed
+        .files
+        .iter()
+        .find(|r| r.root == manifest::ROOT_REMY && r.path == pyprobe::DESCRIPTOR_RELATIVE_PATH)
+    {
+        let bytes = fs::read(pyprobe::descriptor_path(root)).map_err(io_error)?;
+        if storage::sha256_hex(&bytes) != record.sha256 {
+            return Err(InstallError::runtime(
+                "Python descriptor changed; verify the installation",
+            ));
+        }
+        serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("executable")?.as_str().map(str::to_owned))
+            .filter(|s| Path::new(s).is_absolute())
+            .ok_or_else(|| InstallError::metadata("invalid Python descriptor"))?
+    } else {
+        String::new()
+    };
+    let mut writes = Vec::new();
+    for file in plan_contents(language, &python)?
+        .into_iter()
+        .filter(|f| is_localized(&f.path))
+    {
+        let target = root_for(&roots.claude_root, root, file.root).join(&file.path);
+        let record = installed
+            .files
+            .iter_mut()
+            .find(|r| r.root == file.root && r.path == file.path)
+            .ok_or_else(|| InstallError::metadata("missing localized file record"))?;
+        let current = storage::sha256_file(&target).map_err(io_error)?;
+        if current != file.digest {
+            if current != record.sha256 {
+                return Err(InstallError::runtime(format!(
+                    "managed file has local changes: {}",
+                    target.display()
+                )));
+            }
+            let Payload::Bytes(bytes) = file.payload else {
+                unreachable!()
+            };
+            writes.push((target, current, bytes));
+        }
+        record.sha256 = file.digest;
+    }
+    let pending = PendingDeletes::new(&roots.claude_root, root);
+    for (target, expected, bytes) in &writes {
+        if &storage::sha256_file(target).map_err(io_error)? != expected {
+            return Err(InstallError::runtime(format!(
+                "file changed during language sync: {}",
+                target.display()
+            )));
+        }
+        staged_write(target, bytes, false, false, &pending).map_err(io_error)?;
+    }
+    installed.write(root)?;
+    Ok(writes.len())
+}
+
+fn plan_contents(language: &str, python: &str) -> Result<Vec<PlannedFile>, InstallError> {
     let mut contents: Vec<(String, Vec<u8>)> = Vec::new();
     embedded::for_each_entry(|path, data| {
         let bytes = if path == sidebar::RUNTIME {
-            sidebar::runtime(language, sidebar_python(params).unwrap_or_default())
+            sidebar::runtime(language, python)
         } else {
             data.to_vec()
         };
@@ -592,12 +809,10 @@ fn plan_contents(params: &InstallParams) -> Result<Vec<PlannedFile>, InstallErro
     })
     .map_err(|error| InstallError::runtime(format!("embedded payload unreadable: {error}")))?;
     patch_descriptions(&mut contents, language)?;
-    let directive = if language == "zh-CN" {
-        "Always respond in Chinese-simplified\n"
-    } else {
-        "Always respond in English\n"
-    };
-    contents.push(("language.md".to_string(), directive.as_bytes().to_vec()));
+    contents.push((
+        "language.md".to_string(),
+        language_directive(language).as_bytes().to_vec(),
+    ));
     Ok(contents
         .into_iter()
         .map(|(path, bytes)| PlannedFile {
@@ -944,7 +1159,7 @@ fn post_commit(params: &InstallParams, pending: &PendingDeletes, report: &mut In
 
 /// Renders the embedded MCP template against the resolved roots and merges
 /// it into the user-level `.claude.json` next to the Claude home.
-pub(crate) fn register_mcp(claude_root: &Path, remy_root: &Path) -> Result<(), InstallError> {
+fn mcp_template(claude_root: &Path, remy_root: &Path) -> Result<Value, InstallError> {
     let mut template: Value = serde_json::from_str(embedded::MCP_TEMPLATE)
         .map_err(|_| InstallError::metadata("MCP template is invalid"))?;
     let claude_prefix = claude_root.to_string_lossy().replace('\\', "/");
@@ -986,10 +1201,19 @@ pub(crate) fn register_mcp(claude_root: &Path, remy_root: &Path) -> Result<(), I
         }
     }
 
-    let claude_json_path = claude_root
+    Ok(template)
+}
+
+fn mcp_path(claude_root: &Path) -> PathBuf {
+    claude_root
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join(".claude.json");
+        .join(".claude.json")
+}
+
+pub(crate) fn register_mcp(claude_root: &Path, remy_root: &Path) -> Result<(), InstallError> {
+    let template = mcp_template(claude_root, remy_root)?;
+    let claude_json_path = mcp_path(claude_root);
     let mut existing = load_json_object_or_empty(&claude_json_path, ".claude.json")?;
     let object = existing.as_object_mut().expect("checked above");
     let servers_section = object
@@ -1534,13 +1758,61 @@ mod tests {
     }
 
     #[test]
-    fn modified_owned_target_rejects_on_reinstall() {
+    fn verify_reports_a_pending_language_sync_and_missing_mcp() {
         let env = setup("en");
-        install(&env.params).expect("first");
-        let target = env.params.claude_root.join("CLAUDE.md");
+        install(&env.params).expect("install");
+        let home = &env.params.claude_root;
+        super::super::interact::save_language(home, "zh-CN").unwrap();
+        fs::write(mcp_path(home), b"{}").unwrap();
+        let warnings = verify(home, &env.params.remy_root);
+        assert!(warnings.iter().any(|msg| msg.contains("sync-language")));
+        assert!(warnings.iter().any(|msg| msg.contains("MCP registration")));
+    }
+
+    #[test]
+    fn invalid_user_config_blocks_replacement_and_preserves_local_state() {
+        let env = setup("en");
+        install(&env.params).unwrap();
+        fs::write(env.params.claude_root.join("remy-config.json"), b"{broken").unwrap();
+        fs::write(&env.params.source_binary, b"new-binary").unwrap();
+        let before = tree_snapshot(env._dir.path());
+        let error = install(&env.params).expect_err("invalid settings");
+        assert!(error.message.contains("remy-config.json"));
+        assert_eq!(tree_snapshot(env._dir.path()), before);
+    }
+
+    #[test]
+    fn modified_owned_file_blocks_upgrade_before_binary_deployment() {
+        let mut env = setup("en");
+        install(&env.params).expect("install baseline");
+        let target = env.params.claude_root.join("hooks/pre_tool_guard.py");
+        let original = fs::read(&target).expect("read baseline");
         fs::write(&target, b"user edited").expect("modify");
-        let error = install(&env.params).expect_err("modified");
-        assert_eq!(error.message, "a managed target changed after preflight");
+        let claude_before = tree_snapshot(&env.params.claude_root);
+        let remy_before = tree_snapshot(&env.params.remy_root);
+
+        env.params.suite_version = "0.9.0".to_string();
+        fs::write(&env.params.source_binary, b"binary-payload-v2").expect("stage new binary");
+        let installed = env
+            .params
+            .remy_root
+            .join(super::super::BIN_DIR)
+            .join(settings::managed_exe_name(&env.params.remy_root));
+        let error = install(&env.params).expect_err("modified file must block upgrade");
+        assert!(error.message.contains("managed file has local changes:"));
+        assert!(error.message.contains(&target.display().to_string()));
+        assert_eq!(fs::read(&installed).unwrap(), b"binary-payload-v1");
+        assert_eq!(tree_snapshot(&env.params.claude_root), claude_before);
+        assert_eq!(tree_snapshot(&env.params.remy_root), remy_before);
+
+        fs::write(&target, original).expect("restore baseline");
+        install(&env.params).expect("retry upgrade");
+        assert_eq!(fs::read(&installed).unwrap(), b"binary-payload-v2");
+        let Some(LoadedManifest::Current(updated)) = manifest::load(&env.params.remy_root).unwrap()
+        else {
+            panic!("expected current manifest");
+        };
+        assert_eq!(updated.suite_version, "0.9.0");
     }
 
     #[test]

@@ -20,18 +20,6 @@
   },
   "permissions": {
     "allow": [
-      "Bash",
-      "Edit",
-      "ExitPlanMode",
-      "Monitor",
-      "NotebookEdit",
-      "PowerShell",
-      "ShareOnboardingGuide",
-      "Skill",
-      "WebFetch",
-      "WebSearch",
-      "Workflow",
-      "Write",
       "Skill(remy-patch)",
       "Skill(remy-debug)",
       "Skill(remy-audit)",

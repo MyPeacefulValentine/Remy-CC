@@ -23,7 +23,7 @@ svg.ic{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-wid
 .logo-badge img[hidden]{display:none}
 .logo-badge span{color:var(--c-pri);font-weight:700;font-size:14px}
 h1{font-size:15px;font-weight:600;white-space:nowrap}
-.scope-pill{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:6px;color:var(--c-txt3);font-size:12px;background:rgba(246,248,252,.9);border:1px solid var(--c-sep);border-radius:999px;padding:4px 12px;white-space:nowrap;overflow:hidden;max-width:min(380px,calc(100% - 600px));min-width:0}
+.scope-pill{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:6px;color:var(--c-txt3);font-size:12px;background:var(--c-recess);border:1px solid var(--c-sep);border-radius:999px;padding:4px 12px;white-space:nowrap;overflow:hidden;max-width:min(380px,calc(100% - 600px));min-width:0}
 .topbar-spacer{flex:1 1 auto;min-width:var(--sp-2)}
 .btn-lang,.btn-exit,.drawer-btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:1px solid transparent;border-radius:var(--rad-ctl);background:transparent;cursor:pointer;font-size:13px;color:var(--c-txt3);white-space:nowrap;font-family:inherit;transition:color var(--dur-fast) var(--ease),background var(--dur-fast) var(--ease),transform var(--dur-normal) var(--ease-spring),box-shadow var(--dur-fast) var(--ease)}
 .btn-lang:hover,.drawer-btn:hover{color:var(--c-txt);background:var(--c-recess)}
@@ -44,11 +44,11 @@ h1{font-size:15px;font-weight:600;white-space:nowrap}
 .group-nav .nav-item:hover{background:var(--sheet-b);color:var(--c-txt);transform:translateX(2px)}
 .group-nav .nav-item.active{background:linear-gradient(180deg,#1c2a4a,#111a30);color:#fff;font-weight:600;box-shadow:0 8px 22px rgba(23,34,59,.32),inset 0 1px 0 rgba(255,255,255,.08)}
 .group-nav .nav-item.active:before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);width:3px;height:18px;border-radius:2px;background:linear-gradient(180deg,var(--c-pri-h),var(--c-pri));box-shadow:0 0 12px var(--c-pri-glow);animation:slideIn var(--dur-normal) var(--ease-spring) both}
-.group-nav .nav-item.active svg.ic{color:#fff}
+.group-nav .nav-item.active svg.ic{color:var(--c-pri)}
 .nav-count{margin-left:auto;font-size:11px;font-weight:500;color:var(--c-txt4);background:var(--sheet-b);border-radius:999px;padding:1px 8px;min-width:26px;text-align:center}
 .nav-item.active .nav-count{color:#fff;background:rgba(255,255,255,.16)}
 .nav-unsaved{font-size:10px;font-weight:600;color:var(--c-warn-txt);background:var(--c-warn-bg);border-radius:999px;padding:1px 7px;animation:chipIn var(--dur-normal) var(--ease-spring) both}
-.nav-item.active .nav-unsaved{color:#ffd9a8;background:rgba(255,214,150,.18)}
+.nav-item.active .nav-unsaved{color:var(--c-warn-txt);background:var(--c-warn-bg)}
 .config-main{grid-column:2;width:100%;min-width:0;padding:var(--sp-5) 0;max-width:860px;margin:0 auto}
 .page-head{margin-bottom:var(--sp-4);display:flex;align-items:center;gap:var(--sp-3);min-width:0}
 .page-ic{width:38px;height:38px;border-radius:11px;flex:none;display:grid;place-items:center;background:linear-gradient(135deg,var(--c-pri-soft),rgba(255,255,255,.6));color:var(--c-pri);box-shadow:inset 0 0 0 1px var(--c-pri-ring)}
@@ -189,10 +189,51 @@ h1{font-size:15px;font-weight:600;white-space:nowrap}
 @media(max-width:720px){.scope-pill{display:none}}
 @media(max-width:560px){h1{display:none}.page-head h2{font-size:17px}}
 @media(max-width:420px){#remy-host header{gap:var(--sp-2);padding:0 var(--sp-3)}.drawer-btn span{display:none}.config-body{padding:0 var(--sp-3)}.param{padding:var(--sp-3)}#dirty-count{display:none}.actionbar{left:0;right:0;transform:none;width:auto;margin:0 10px;padding:0 var(--sp-3);gap:8px;border-radius:12px}.actionbar .btn{flex:1 1 0;justify-content:center;padding:0 8px}}
+
+:root{--c-bg:#f5f6fa;--c-pri:#4055c1;--c-txt3:#53617a;--c-txt4:#55647c;--sheet-a:var(--c-srf);--sheet-strong:var(--c-srf);--sheet-b:var(--c-recess);--lay:0 1px 3px #141e3408;--rise:0 3px 12px #141e340d;--glass-blur:0px;--sink:none;--text-edge:none;--c-pri-shadow:transparent;--c-pri-glow:transparent}
+body{background-image:none}body.theme-project{--c-pri:#08754f;--c-pri-shadow:transparent;--c-pri-glow:transparent}
+#remy-host header,.actionbar,.group-nav,.sel-list{background:var(--c-srf);border-color:var(--c-bdr);backdrop-filter:none;-webkit-backdrop-filter:none}
+.group-nav .nav-item.active{color:var(--c-pri);background:var(--c-pri-soft);box-shadow:none}.group-nav .nav-item.active .nav-count{background:var(--c-srf);color:var(--c-pri)}
+.group-nav .nav-item,.group,.param,.state-tag,.btn,.btn-p,.btn-restore{animation:none!important;transform:none!important}.group-nav .nav-item.active:before{background:var(--c-pri);border-radius:3px}.group{min-height:0}.param{animation:none!important;opacity:1!important}.param-label{font-size:14px}.param-desc{font-size:13px}.param-key{font-size:11px}.param-meta{font-size:12px}.param.narrow .unit:empty{display:none}.param-meta,.ctl-row{justify-content:flex-end}.param-ctl{min-width:0}.param .toggle{background:transparent}.btn-p,.toggle.active:before{background:var(--c-pri)}.state-tag{font-size:11px}.page-head h2{font-size:22px}.config-main{padding-bottom:110px}.page-ic{background:var(--c-pri-soft)}
+.actionbar{justify-content:flex-end}.actionbar #dirty-count{margin-right:auto}.actionbar #save-btn{order:5}.reset-options{position:relative;margin-right:auto}.reset-options summary{cursor:pointer;list-style:none;font-size:13px;line-height:40px;color:var(--c-txt2);white-space:nowrap}.reset-options[open] summary{color:var(--c-pri)}.reset-menu{display:grid;gap:6px;position:absolute;bottom:46px;left:0;z-index:40;background:var(--c-srf);border:1px solid var(--c-bdr);padding:8px;box-shadow:var(--shadow-pop);border-radius:12px}.reset-menu .btn{width:100%;justify-content:flex-start}.modal p{white-space:pre-line;overflow-wrap:anywhere;max-height:52vh;overflow:auto}
+.boolean{display:flex;align-items:center;justify-content:flex-end;gap:9px;font-size:13px;color:var(--c-txt2)}.segments{display:flex;gap:2px;padding:3px;background:var(--c-recess);border:1px solid var(--c-bdr);border-radius:10px}.segments button{min-height:31px;padding:3px 11px;color:var(--c-txt2);background:none;font:inherit;font-size:13px;border:0;border-radius:7px;cursor:pointer}.segments button[aria-pressed=true]{color:var(--c-pri);background:var(--c-srf);font-weight:650;box-shadow:0 1px 4px #0002}.segments button:disabled{opacity:.52;cursor:default}.bool-note{color:var(--c-txt3);font-size:12px}.policy-box{border:1px solid var(--c-bdr);background:var(--c-srf);padding:18px 20px;border-radius:14px;margin:0 0 16px;min-width:0}.policy-box h3{font-size:15px;display:flex;align-items:center;gap:8px}.policy-box p,.policy-result,.policy-path{font-size:13px;color:var(--c-txt2);overflow-wrap:anywhere;line-height:1.65;margin-top:5px}.policy-form,.policy-path{display:flex;gap:10px;align-items:center;margin-top:12px}.policy-path{justify-content:space-between}.policy-form input,.policy-form select{min-width:0;border:1px solid var(--c-bdr-h);border-radius:8px;background:var(--c-srf);color:var(--c-txt);height:38px;padding:0 10px;font:inherit;font-size:13px}.policy-form input{flex:1}.policy-result:not(:empty){margin-top:12px;padding:10px 14px;background:var(--c-recess);border-left:3px solid var(--c-pri);border-radius:6px;white-space:pre-line}.policy-box small{display:block;color:var(--c-txt3);font-size:12px;margin-top:8px}.policy-box .btn{padding:0 13px}.policy-box button:focus-visible,.segments button:focus-visible,summary:focus-visible{outline:2px solid var(--c-pri);outline-offset:2px}
+@media(max-width:900px){.param-meta,.ctl-row,.boolean{justify-content:flex-start}.segments button{min-height:38px}.config-main{padding-bottom:120px}.policy-box{padding:14px}.policy-form{flex-wrap:wrap}.policy-form input{min-width:120px}.policy-form button{height:40px}.actionbar{gap:6px}.actionbar .btn{padding:0 12px}.reset-options summary{font-size:12px}.param.narrow .param-ctl{max-width:100%}}
+@media(max-width:560px){.policy-form input{order:-1;flex-basis:100%}.policy-form button{flex:1}.policy-form select{flex:1}.actionbar #dirty-count{display:none}.reset-menu{left:0}.actionbar .reset-menu .btn{min-height:42px}.segments{width:100%}.segments button{flex:1}.policy-path{align-items:flex-start}.actionbar .btn{font-size:12px}.actionbar #discard-btn{flex:0 1 auto}}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--c-bg:#11151c;--c-srf:#1b212d;--c-panel-a:var(--c-srf);--c-bdr:#333d50;--c-sep:#2f394b;--c-bdr-h:#56637b;--c-txt:#edf1fb;--c-txt2:#c6d0e5;--c-txt3:#b4c0d5;--c-txt4:#acbbd2;--c-recess:#121924;--c-pri:#aabaff;--c-pri-h:#819afa;--c-pri-soft:#27324e;--c-err-txt:#ffaaa8;--c-err-bg:#462526;--c-err-bdr:#723f43;--c-warn-bg:#44351f;--c-warn-txt:#f9cf89;--c-warn-bdr:#806036;--c-ok-bg:#183d34;--c-ok-txt:#8ce0b7;--ok-bdr:#2d6254;--sheet-brd-a:#374253;--sheet-brd-b:#374253}body.theme-project{--c-pri:#80dcb5;--c-pri-h:#56bf95;--c-pri-soft:#193932}.btn.btn-p,.btn.btn-p:hover,.toggle.active:before{background:var(--c-pri);color:var(--c-bg)}.toggle.active:after{background:var(--c-bg)}.sel-list li:hover,.sel-list li[aria-selected=true]{background:var(--c-pri-soft)}.btn-w,.btn-w:hover,.btn-exit,.btn-exit:hover{background:var(--c-err-bg);color:var(--c-err-txt);border-color:var(--c-err-bdr)}.modal,.toast-constraint,.search-empty{background:var(--c-srf);color:var(--c-txt)}.btn-restore:hover,.btn-toggle:hover{background:var(--c-recess);color:var(--c-txt)}}
+.access-root{display:inline;overflow-wrap:anywhere;margin-left:8px;color:var(--c-txt2)}
+.access-overview h3{margin-bottom:8px}
+.access-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:9px 0;font-size:13.5px}
+.access-row+.access-row{border-top:1px solid var(--c-sep)}
+.access-row strong{color:var(--c-txt2);font-size:12.5px;text-align:right;font-weight:500}
+.access-row .access-ask{color:var(--c-warn-txt);font-weight:600}
+.access-ask::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:2px}
+.access-hint code{display:inline-block;color:var(--c-pri);font-size:13px;background:var(--c-pri-soft);border-radius:5px;padding:5px 9px;margin-top:9px}
+.access-check .policy-form select{max-width:33%}
+.access-samples{display:flex;align-items:center;flex-wrap:wrap;gap:3px 11px;color:var(--c-txt3);font-size:12.5px;margin-top:8px}
+.access-samples button.btn{padding:2px 0;height:auto;min-height:26px;border:0;color:var(--c-pri);background:none;box-shadow:none;font-size:12.5px}
+.access-samples button.btn:hover{text-decoration:underline}
+.policy-result{scroll-margin-block:100px}.policy-result[data-ask=true]{border-left-color:var(--c-warn-txt);background:var(--c-warn-bg)}
+.access-preferences .param{padding:18px 20px}.access-preferences .param-top{gap:6px}.access-preferences .param-desc{max-width:55ch}
+.access-details{border-top:1px solid var(--c-sep)}
+.access-details summary{cursor:pointer;color:var(--c-pri);padding:13px 20px;font-size:13px;font-weight:600}
+.access-details summary span{display:inline-block;margin-left:12px;color:var(--c-txt3);font-size:12px;font-weight:400}
+.access-details summary:hover{background:var(--c-recess)}
+.access-details p{color:var(--c-txt2);font-size:13px;padding:0 20px 10px}
+.access-details .param{border-top:1px solid var(--c-sep);background:var(--c-recess)}.access-details .segments{background:var(--c-bg)}
+.access-link{margin:12px 16px}
+@media(max-width:560px){.access-row{font-size:13px}.access-row strong{font-size:12px;max-width:45%}.access-root{display:block;margin:3px 0;font-size:11px}.access-check .policy-form select{max-width:none;flex:2}.access-samples{gap:2px 8px}.access-samples button.btn{min-height:36px}.access-details summary span{display:block;margin:4px 0 0 15px}.access-preferences .param,.access-details summary{padding-inline:14px}}
+.policy-form input,.policy-form select,.policy-form button{scroll-margin:110px}.scope-pill{display:block;text-overflow:ellipsis}.group[data-group=permissions] .param{padding-block:12px}.group[data-group=permissions] .param-meta{margin-top:3px}.group[data-group=permissions] .meta-scope{display:none}
+@media(max-width:720px){.scope-pill{display:none}}[hidden]{display:none!important}
+.directory-heading{margin:24px 0 14px}.directory-heading h3{font-size:17px;font-weight:650}.directory-heading p{font-size:13px;color:var(--c-txt3);margin-top:5px}.directory-heading .directory-state{background:var(--c-warn-bg);border-radius:8px;padding:9px 12px;color:var(--c-warn-txt);margin-top:10px}
+.directory-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.directory-head h3{font-size:15px}.directory-head button.btn{background:none;border:0;box-shadow:none;color:var(--c-pri);height:30px;padding:0 4px}.directory-count:not(:empty),.directory-source{line-height:1.5;font-size:12px;font-weight:500;border-radius:6px;padding:2px 8px;background:var(--c-pri-soft);color:var(--c-pri);white-space:nowrap}.directory-source.paused{color:var(--c-txt3);background:var(--c-recess)}
+.directory-panel{scroll-margin-block:105px;padding:16px 20px}.directory-panel .policy-form button{color:var(--c-pri);border-color:var(--c-pri-ring);background:var(--c-pri-soft);height:38px}.directory-panel .policy-form button:enabled:hover,.directory-panel .policy-path button:hover{border-color:var(--c-pri)}.directory-panel .policy-form button:disabled{opacity:.6}
+.directory-project{margin-top:12px;border:1px solid var(--c-bdr);border-radius:9px;overflow:hidden}.directory-project summary{padding:10px 12px;cursor:pointer;background:var(--c-recess);font-size:13px;overflow-wrap:anywhere}.directory-project summary span{margin-left:8px}.directory-panel .policy-path{gap:10px;padding:10px 0 0;margin:10px 0 0;border-top:1px solid var(--c-sep)}.directory-name{display:grid;flex:1;min-width:0;gap:2px;overflow-wrap:anywhere}.directory-name strong{font-size:13.5px;color:var(--c-txt);font-weight:600}.directory-name .mono{font-size:11.5px;color:var(--c-txt3);line-height:1.45;overflow-wrap:anywhere}.directory-project summary{display:flex;align-items:center;gap:9px;list-style:none}.directory-project summary::before{content:"›";font:18px/1 sans-serif;color:var(--c-pri)}.directory-project[open] summary::before{transform:rotate(90deg)}.directory-panel button{scroll-margin-block:110px}.directory-project .policy-path{padding:10px 12px;margin:0}.directory-panel .policy-path .btn{height:31px;padding:0 10px;flex:none;font-size:12px}.directory-status:not(:empty){color:var(--c-txt3);margin-top:12px;font-size:12.5px}.directory-status.directory-error{color:var(--c-err-txt)}.directory-panel button:focus-visible,.directory-project summary:focus-visible{outline:2px solid var(--c-pri);outline-offset:-2px}
+@media(max-width:560px){.directory-panel{padding:12px 14px}.directory-head .btn,.directory-panel .policy-path .btn,.directory-panel .policy-form button{min-height:40px}.directory-panel .policy-path{align-items:center;flex-wrap:wrap}.directory-panel .policy-path .directory-name{flex-basis:100%}.directory-panel .policy-form .btn{justify-content:center}.directory-panel .policy-path .btn{margin-left:auto}.directory-heading p{font-size:12.5px}}
 </style>
 </head>
 <body>
 <svg id="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-permissions" viewBox="0 0 16 16"><path d="M8 1 14 3.5V7q0 5-6 8Q2 12 2 7V3.5Z"/><path d="m5.5 8 1.6 1.6 3.6-4"/></symbol>
   <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
   <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.5 3.5L13 4.5"/></symbol>
@@ -245,10 +286,13 @@ h1{font-size:15px;font-weight:600;white-space:nowrap}
   </div>
 </div>
 <footer class="actionbar" id="actionbar">
-  <span id="dirty-count" aria-live="polite" aria-atomic="true"></span>
-  <button class="btn btn-p mag" id="save-btn" title="">Save</button>
+  <details class="reset-options"><summary id="reset-label"></summary><div class="reset-menu">
   <button class="btn mag" id="reset-btn" title="">Reset</button>
   <button class="btn btn-w mag" id="clear-all-btn" title="">Clear All</button>
+  </div></details>
+  <span id="dirty-count" aria-live="polite" aria-atomic="true"></span>
+  <button class="btn" id="discard-btn" hidden></button>
+  <button class="btn btn-p" id="save-btn" title="">Save</button>
   <button class="btn mag" id="retry-refresh-btn" style="display:none">Reload</button>
 </footer>
 <div class="modal-ov" id="modal-ov" aria-hidden="true">
@@ -281,22 +325,22 @@ var testState="idle",testResult=null;
 var searchRaw="",searchQuery="";
 var activeGroup=null,advancedShown={},modalReturnFocus=null;
 
-var GROUP_ICONS={llm_api:"i-llm",index_generation:"i-index",injection:"i-inject",mcp:"i-mcp",summary:"i-summary",timeline:"i-timeline",system:"i-system"};
+var GROUP_ICONS={llm_api:"i-llm",index_generation:"i-index",injection:"i-inject",mcp:"i-mcp",summary:"i-summary",timeline:"i-timeline",permissions:"i-permissions",system:"i-system"};
 
 var TEXT={
   en:{title:"Remy Configuration",titleProject:"Remy Project Configuration",
       subtitle:"~/.claude/remy-config.json",
-      save:"✓ Save",reset:"↺ Reset Non-Secret",clearAll:"Clear All",retryRefresh:"Reload Settings",exit:"Exit",langBtn:"中文",
+      save:"✓ Save",reset:"↺ Reset Non-Secret",clearAll:"Clear regular settings",retryRefresh:"Reload Settings",exit:"Exit",langBtn:"中文",
       modeGlobal:"Global",modeProject:"Project",
       sidebarTitle:"Session Sidebar (Preview)",
-      sidebarDesc:"Reads the current session locally. Changes are saved separately and take effect the next time you start Claude Code. Reset and Clear All do not affect this switch.",
+      sidebarDesc:"Reads the current session locally. Changes are saved separately and take effect the next time you start Claude Code. General resets do not affect this switch.",
       sidebarOn:"On",sidebarOff:"Off",sidebarBusy:"Checking…",sidebarUpdating:"Updating…",sidebarRefresh:"Check status",
       sidebarUnknown:"Unknown",sidebarError:"Could not confirm the sidebar state. Check the Remy-CC installation and check status again.",
       sidebarUnavailable:"Cannot enable the sidebar.",sidebar_conflict:"Another sidebar is configured.",
       sidebar_missing_python:"Python is unavailable.",sidebar_not_installed:"The sidebar is not installed.",
       sidebar_modified:"The installed sidebar has been modified.",sidebar_invalid_settings:"Claude Code settings are invalid.",
       saved:"Settings saved.",refreshFailed:"Settings were saved, but reloading failed.",
-      resetDone:"Non-secret settings reset and saved.",clearDone:"Known settings cleared and saved.",
+      resetDone:"Non-secret settings reset and saved.",clearDone:"Ordinary settings cleared. Permissions are unchanged.",
       error:"Error: ",
       unknownWarn:function(n,keys){return n+" unregistered env key(s) preserved on save: "+keys},
       show:"Show",hide:"Hide",
@@ -304,12 +348,12 @@ var TEXT={
       validationInt:" must be a number.",
       validationMin:" minimum value is ",validationMax:" maximum value is ",
       tipSave:"Save settings to disk (Ctrl+S)",
-      tipReset:"Reset all parameters to default values",
+      tipReset:"Restore general settings without changing permissions",
       tipExit:"Close configuration UI",
       modalResetTitle:"Reset Non-Secret Settings",
-      modalResetMsg:"This immediately removes all saved non-secret settings. The API key and unregistered fields are preserved.",
+      modalResetMsg:"Restore ordinary settings. Permission switches, directory grants, the API key and unknown fields are preserved.",
       modalResetConfirm:"Reset",modalResetCancel:"Cancel",
-      modalClearTitle:"Clear All Settings",modalClearMsg:"This immediately removes every known setting, including the API key. Unregistered fields are preserved.",modalClearConfirm:"Clear All",
+      modalClearTitle:"Clear regular settings",modalClearMsg:"Clear ordinary settings and the API key. Permission switches, directory grants and unknown fields are preserved.",modalClearConfirm:"Confirm",
       modalSecretTitle:"Clear API Key",modalSecretMsg:"Mark the saved API key for removal on the next save?",modalSecretConfirm:"Clear",
       modalExitTitle:"Unsaved Changes",
       modalExitMsg:"Current settings have unsaved changes. Save before exiting?",
@@ -343,17 +387,17 @@ var TEXT={
       groupUnsaved:function(n){return n+" unsaved"}},
   "zh-CN":{title:"Remy 配置",titleProject:"Remy 项目配置",
       subtitle:"~/.claude/remy-config.json",
-      save:"✓ 保存",reset:"↺ 恢复非密钥默认值",clearAll:"清除全部",retryRefresh:"重新读取",exit:"退出",langBtn:"English",
+      save:"✓ 保存",reset:"↺ 恢复常规默认值",clearAll:"清除常规设置",retryRefresh:"重新读取",exit:"退出",langBtn:"English",
       modeGlobal:"全局",modeProject:"项目",
       sidebarTitle:"会话侧栏（预览）",
-      sidebarDesc:"在本地读取当前会话。切换后单独保存，下次启动 Claude Code 时生效。恢复默认值和清除全部不影响此开关。",
+      sidebarDesc:"在本地读取当前会话。切换后单独保存，下次启动 Claude Code 时生效。重置常规设置不影响此开关。",
       sidebarOn:"已开启",sidebarOff:"已关闭",sidebarBusy:"正在查询…",sidebarUpdating:"正在更新…",sidebarRefresh:"查询状态",
       sidebarUnknown:"状态未知",sidebarError:"无法确认侧栏状态。请检查 Remy-CC 安装后重新查询。",
       sidebarUnavailable:"无法启用侧栏。",sidebar_conflict:"已配置其他侧栏。",
       sidebar_missing_python:"Python 不可用。",sidebar_not_installed:"尚未安装侧栏。",
       sidebar_modified:"已安装的侧栏已被修改。",sidebar_invalid_settings:"Claude Code 设置无效。",
       saved:"设置已保存。",refreshFailed:"设置已保存，但重新读取失败。",
-      resetDone:"非密钥设置已恢复并保存。",clearDone:"已知设置已清除并保存。",
+      resetDone:"常规设置已恢复，权限和密钥不变。",clearDone:"常规设置已清除，权限不变。",
       error:"错误: ",
       unknownWarn:function(n,keys){return "发现 "+n+" 个未注册的 env 键（保存时保留）: "+keys},
       show:"显示",hide:"隐藏",
@@ -361,12 +405,12 @@ var TEXT={
       validationInt:" 必须为数字。",
       validationMin:" 最小值为 ",validationMax:" 最大值为 ",
       tipSave:"保存设置到磁盘 (Ctrl+S)",
-      tipReset:"将所有参数重置为默认值",
+      tipReset:"恢复常规设置，保留权限选择",
       tipExit:"关闭配置界面",
-      modalResetTitle:"恢复非密钥默认值",
-      modalResetMsg:"此操作会立即删除所有已保存的非密钥设置。API密钥和未注册字段会保留。",
+      modalResetTitle:"恢复常规默认值",
+      modalResetMsg:"恢复常规设置。保留权限开关、目录授权、API 密钥和未知字段。",
       modalResetConfirm:"恢复",modalResetCancel:"取消",
-      modalClearTitle:"清除全部设置",modalClearMsg:"此操作会立即删除全部已知设置，包括API密钥。未注册字段会保留。",modalClearConfirm:"清除全部",
+      modalClearTitle:"清除常规设置",modalClearMsg:"清除常规设置和 API 密钥。保留权限开关、目录授权和未知字段。",modalClearConfirm:"确认清除",
       modalSecretTitle:"清除API密钥",modalSecretMsg:"是否将已保存的API密钥标记为在下次保存时删除？",modalSecretConfirm:"清除",
       modalExitTitle:"未保存的修改",
       modalExitMsg:"当前设置已修改但未保存。是否先保存再退出？",
@@ -400,6 +444,8 @@ var TEXT={
       groupUnsaved:function(n){return n+" 项未保存"}}
 };
 
+function tr(zh,en){return lang==="zh-CN"?zh:en}
+function onOff(value){return String(value).toLowerCase()==="true"?tr("开启","On"):tr("关闭","Off")}
 function t(key){return(TEXT[lang]||TEXT.en)[key]||(TEXT.en)[key]||key}
 function isProject(){return config&&config.mode==="project"}
 function postJson(path,payload){
@@ -416,6 +462,7 @@ function svgIcon(id,cls){
 }
 
 window.toggleLang=function(){
+  if(directoryPending)return;
   lang=(lang==="en")?"zh-CN":"en";
   render();
 };
@@ -555,6 +602,7 @@ function createTestControls(){
 
 // This switch is owned by the installed CLI, not the draft or field registry.
 var sidebarState=null,sidebarPending="",sidebarError="";
+var directoryPending=false;
 function hasSidebar(group){return !isProject()&&group.id==="system"}
 function createSidebarControls(){
   var row=document.getElementById("sidebar-template").content.firstElementChild.cloneNode(true);
@@ -673,6 +721,9 @@ function render(){
   var proj=isProject();
   document.title=proj?t("titleProject"):t("title");
   document.getElementById("title").textContent=document.title;
+  document.documentElement.lang=lang;
+  document.getElementById("discard-btn").textContent=tr("放弃修改","Discard");
+  document.getElementById("reset-label").textContent=tr("重置选项 ▴","Reset options ▴");
   document.getElementById("save-btn").textContent=t("save");
   document.getElementById("reset-btn").textContent=isProject()?t("clearAll"):t("reset");
   document.getElementById("clear-all-btn").textContent=t("clearAll");
@@ -697,6 +748,7 @@ function render(){
     document.getElementById("subtitle").textContent=t("subtitle");
   }
 
+  document.getElementById("subtitle").title=config.target||"";
   document.getElementById("clear-all-btn").style.display=proj?"none":"inline-flex";
 
   renderGroupNav();
@@ -765,6 +817,7 @@ function renderGroupNav(){
 }
 
 function navigateToGroup(groupId){
+  if(directoryPending)return;
   var drawerWasOpen=document.getElementById("group-nav").classList.contains("open");
   activeGroup=groupId;
   if(searchRaw){
@@ -804,6 +857,7 @@ function buildPageHead(iconId,titleText,subText,advancedChip){
 }
 
 function renderGroups(){
+  if(directoryPending)return;
   var container=document.getElementById("groups");
   container.innerHTML="";
   var searching=!!searchQuery;
@@ -836,6 +890,10 @@ function renderSearchResults(container){
   var matchTotal=0;
   config.groups.forEach(function(group){
     var params=visibleGroupParams(group);
+    if(group.id==="permissions"&&paramMatchesQuery({key:"Read Edit Write Grep Glob NotebookEdit Bash PowerShell Agent",label_zh:"项目外文件 额外只读目录 公共只读目录 项目专属授权 路径检查 弹窗 代理 命令",label_en:"Check a path Shared read-only directories Project grants Additional read-only directories prompt permissions"},group.label_en,group.label_zh,searchQuery)){
+      var link=policyElement("button","btn access-link",tr("查看权限与访问 →","Open Permissions →"));
+      link.type="button";link.onclick=function(){navigateToGroup("permissions")};section.appendChild(link);matchTotal++;
+    }
     var shown=params.filter(function(p){
       return paramMatchesQuery(p,group.label_en,group.label_zh,searchQuery)
     });
@@ -863,6 +921,10 @@ function renderActiveGroup(container){
   if(!group)return;
   var params=visibleGroupParams(group);
   if(!params.length)return;
+  if(group.id==="permissions"){
+    renderAccessPage(container,params,lang==="zh-CN"?group.label_zh:group.label_en);
+    return;
+  }
   var common=params.filter(function(p){return !p.advanced});
   var advanced=params.filter(function(p){return p.advanced});
   var allAdvanced=common.length===0;
@@ -921,6 +983,309 @@ function staggerParams(root){
   }
 }
 
+function permissionValue(param){
+  function selected(p){
+    var val=String(getCurrentValue(p)).toLowerCase();
+    if(isProject()&&String(getGlobalValue(p)).toLowerCase()==="false")return "false";
+    if((config.sources||{})[p.key]==="environment"&&String(config.values[p.key]).toLowerCase()==="false")return "false";
+    return val;
+  }
+  var master=config.registry.find(function(p){return p.key==="REMY_PERMISSION_GATE"});
+  return master&&selected(master)==="false"?"false":selected(param);
+}
+function policyElement(tag,cls,text){
+  var el=document.createElement(tag);if(cls)el.className=cls;
+  if(text)el.textContent=text;return el;
+}
+function renderAccessPage(container,params,title){
+  var project=isProject();
+  var scope=project?tr("当前项目","This project"):tr("全局默认设置","User defaults");
+  var heading=buildPageHead("i-permissions",title,scope,false);
+  if(project&&config.target){
+    var root=config.target.replace(/[\\/]\.claude[\\/]remy-config\.json$/i,"");
+    heading.querySelector(".page-sub").appendChild(policyElement("span","access-root",root));
+  }
+  container.appendChild(heading);
+
+  var overview=policyElement("section","policy-box access-overview");
+  overview.appendChild(policyElement("h3","",tr("谁会要求确认？","Who asks for approval?")));
+  function rule(action,owner,ask){
+    var row=policyElement("div","access-row");
+    row.append(policyElement("span","",action),policyElement("strong",ask?"access-ask":"",owner));
+    overview.appendChild(row);
+  }
+  var host=tr("由 Claude Code 判断","Claude Code decides");
+  var confirm=tr("Remy 要求确认","Remy asks");
+  rule(tr("读写项目源码","Read or edit project source"),host,false);
+  rule(tr("修改项目外的文件","Edit files outside the project"),confirm,true);
+  rule(tr("执行 Bash 或 PowerShell 命令","Run Bash or PowerShell"),host,false);
+  rule(tr("启动通用代理（general-purpose）","Start a general-purpose agent"),confirm,true);
+  overview.appendChild(policyElement("small","",tr("这里显示 Remy 的内置检查。任务包可能阻止写入；宿主权限和其他插件仍可影响结果。","These are Remy’s built-in checks. A task packet can block edits; host rules and other plugins also apply.")));
+  if(project){
+    container.appendChild(overview);
+    renderPolicyTools(container);
+  }
+  container.appendChild(approvalSettings(params));
+  renderDirectories(container);
+  if(!project){
+    container.appendChild(overview);
+    var hint=policyElement("section","policy-box access-hint");
+    hint.append(policyElement("h3","",tr("检查具体文件的访问规则","Check access to a specific file")),
+      policyElement("p","",tr("检查需要项目上下文。退出此页后，在目标项目根目录运行：","A path check needs project context. Exit this page and run this at the project root:")),
+      policyElement("code","mono","remy-cc config --path ."));
+    container.appendChild(hint);
+  }
+}
+
+function approvalSettings(params){
+  var project=isProject();
+  var master=params.find(function(p){return p.key==="REMY_PERMISSION_GATE"});
+  var categories=params.filter(function(p){return p!==master});
+  var section=policyElement("section","group access-preferences");
+  section.dataset.group="permissions";
+  section.appendChild(createParam(master,null));
+  var detail=policyElement("details","access-details");
+  var summary=policyElement("summary","",tr("选择可代为确认的操作","Customize automatic approvals"));
+  var active=categories.filter(function(p){return permissionValue(p)==="true"});
+  var info=permissionValue(master)==="false"?tr("已暂停","Paused"):active.map(function(p){return lang==="zh-CN"?p.label_zh:p.label_en}).join(" · ");
+  summary.appendChild(policyElement("span","",info||tr("未选中内置类别","No built-in categories selected")));
+  detail.appendChild(summary);
+  detail.open=!!advancedShown.permissions;
+  detail.addEventListener("toggle",function(){if(detail.isConnected)advancedShown.permissions=detail.open});
+  if(project)detail.appendChild(policyElement("p","",tr("继承使用全局值。项目可以关闭自动批准，但不能打开已被上级关闭的类别。","Inherit uses the global value. A project can turn approvals off, but cannot override a restriction.")));
+  categories.forEach(function(param){detail.appendChild(createParam(param,null))});
+  section.appendChild(detail);
+  return section;
+}
+
+function explainPath(data){
+  var labels={
+    outside:tr("没有匹配的自动批准规则","No matching automatic approval"),
+    root:tr("项目配置根目录","Project configuration directory"),
+    denied:tr("配置文件不自动批准","Configuration files are not auto-approved"),
+    unlisted:tr("不在指定的辅助文件范围内","Outside the recognized support files"),
+    directory:tr("额外只读目录","Read-only directory"),
+    shared_disabled:tr("此项目已停用该公共目录","Shared folder paused for this project"),
+    disabled:tr("自动批准已关闭或配置异常","Automatic approvals are off or configuration is invalid"),
+    invalid_policy:tr("本机目录策略不可用","Local directory policy unavailable"),
+    invalid_path:tr("不支持此路径，请使用本地文件路径","Unsupported path. Use a local path"),
+    tool:tr("此工具不适用自动批准","This tool is not eligible for automatic approval")
+  };
+  var sources={project:tr("项目设置","Project settings"),default:tr("默认设置","Defaults"),environment:tr("环境变量","Environment"),user:tr("用户设置","User settings"),builtin:tr("内置检查","Built-in check"),local:tr("项目专属授权","Local project grant"),shared:tr("全局继承","Shared grant")};
+  if(data.guard==="ask"&&data.reason!=="invalid_path")return tr(
+    "Remy 要求确认：目标在当前项目之外。\n只读目录的授权不包括写入。",
+    "Remy asks for confirmation: this file is outside the project.\nRead-only directory grants do not cover edits.");
+  if(data.reason==="invalid_path")return labels.invalid_path;
+  var param=config.registry.find(function(p){return p.key===data.reason});
+  var reason=param?(lang==="zh-CN"?param.label_zh:param.label_en):labels[data.reason];
+  var allow=data.gate==="allow";
+  var decision=allow?tr("如果宿主请求确认，Remy 可代为批准。","Remy can approve if the host asks."):
+    tr("交给 Claude Code 判断。Remy 不会代为批准。","Claude Code decides. Remy will not auto-approve.");
+  if(param&&!allow)reason+=tr("（已关闭）"," (off)");
+  return decision+"\n"+reason+" · "+sources[data.source];
+}
+
+function renderPolicyTools(container){
+  function box(title,description){
+    var card=policyElement("section","policy-box");card.appendChild(policyElement("h3","",title));card.appendChild(policyElement("p","",description));container.appendChild(card);return card;
+  }
+  function field(parent,id,caption){
+    var label=policyElement("label","",caption);label.htmlFor=id;label.hidden=true;
+    var input=policyElement("input");input.id=id;input.autocomplete="off";input.placeholder=caption;input.setAttribute("aria-label",caption);
+    parent.append(label,input);return input;
+  }
+  function note(card){var result=policyElement("div","policy-result");result.setAttribute("role","status");card.appendChild(result);return result}
+  var preview=box(tr("Remy 会怎么处理这个文件？","Check a file operation"),tr(
+    "输入相对项目根目录的路径或绝对路径。只模拟已保存的设置，不执行操作，也不检查任务包。",
+    "Choose an action and enter a path to preview Remy’s saved rules. This does not run the tool or check task packets."));
+  preview.classList.add("access-check");
+  var form=policyElement("div","policy-form");preview.appendChild(form);
+  var tool=policyElement("select");tool.setAttribute("aria-label",tr("工具","Tool"));
+  var operations={Read:tr("读取文件","Read a file"),Edit:tr("编辑文件","Edit a file"),Write:tr("写入文件","Write a file"),Grep:tr("搜索内容","Search text"),Glob:tr("查找文件","Find files"),NotebookEdit:tr("编辑笔记本","Edit notebook")};
+  Object.keys(operations).forEach(function(name){tool.add(new Option(operations[name]+" · "+name,name))});
+  form.appendChild(tool);
+  var path=field(form,"policy-path",tr("文件或目录路径","File or directory path"));
+  var examples=policyElement("div","access-samples",tr("试一试：","Try: "));
+  preview.appendChild(examples);
+  var feedback=note(preview);
+  function example(label,op,value){
+    var button=policyAction(label,function(){tool.value=op;path.value=value;check.click()});
+    examples.appendChild(button);
+  }
+  var check=policyAction(tr("检查","Check"),function(){
+    if(!path.value.trim()){path.focus();return}
+    examples.querySelectorAll("button").forEach(function(b){b.disabled=true});
+    var last=path.value,op=tool.value;check.disabled=true;feedback.textContent=tr("正在检查…","Checking…");
+    policyRequest("check",{tool:op,path:last}).then(function(data){
+      if(path.value!==last||op!==tool.value)return;
+      feedback.textContent=explainPath(data);
+      feedback.dataset.ask=String(data.guard==="ask");
+      feedback.scrollIntoView({block:"nearest"});
+    }).catch(function(){feedback.textContent=tr("无法检查此路径。","Unable to check this path.")}).finally(function(){
+      check.disabled=false;examples.querySelectorAll("button").forEach(function(b){b.disabled=false});
+    });
+  });form.appendChild(check);tool.onchange=path.oninput=function(){feedback.textContent=""};path.onkeydown=function(e){if(e.key==="Enter")check.click()};
+  example(tr("读取源码","Read source"),"Read","src/main.py");
+  example(tr("修改项目外文件","Edit outside project"),"Edit","../example.txt");
+  example(tr("更新目录树","Update project tree"),"Write",".claude/project_tree.md");
+}
+
+function policyAction(text,fn){
+  var b=policyElement("button","btn",text);
+  b.type="button";b.addEventListener("click",fn);
+  return b;
+}
+function policyRequest(route,data){
+  return postJson("/api/permissions/"+route,data).then(function(r){
+    return r.json().then(function(body){
+      if(!r.ok||body.status!=="ok")throw new Error(body.message||"invalid_policy");
+      return body;
+    });
+  });
+}
+function directoryError(code){
+  var messages={
+    stale_policy:tr("列表已变化。请刷新并重新核对。","The list changed. Refresh and review it."),
+    invalid_request:tr("操作无效，请刷新页面。","Invalid action. Reload this page."),
+    invalid_path:tr("请输入本地目录的完整路径。","Enter a full local directory path."),
+    absolute_directory_required:tr("请输入绝对路径，不要使用通配符或上级目录。","Use an absolute path without wildcards or parent segments."),
+    unsafe_directory:tr("请选择已存在的独立目录，不要选择磁盘根、主目录、项目本身、链接或受保护的目录。","Choose an existing, separate directory. Drives, home, the project itself, links and protected folders are excluded."),
+    overlap:tr("此路径与已有公共目录重复或互相包含。","This path overlaps another shared directory."),
+    duplicate:tr("该目录已经在列表中。","That directory is already listed."),
+    policy_full:tr("列表已满或路径过长，请先移除不再需要的目录。","Too many or too long paths. Remove unused entries first."),
+    read_only:tr("配置异常，当前仅可查看。","Configuration errors prevent changes.")
+  };
+  return messages[code]||tr("无法确认目录状态。请刷新核对，不要重复提交。","Could not confirm the list. Refresh before trying again.");
+}
+function directoryName(path){
+  var label=policyElement("span","directory-name");
+  var split=Math.max(path.lastIndexOf("/"),path.lastIndexOf("\\"));
+  label.append(policyElement("strong","",path.slice(split+1)||path),policyElement("span","mono",path));
+  return label;
+}
+function directoryPanel(container,route){
+  var shared=route==="shared", inventory=route==="projects", inherited=shared&&isProject();
+  var editable=!inventory&&!inherited;
+  var title=inventory?tr("项目专属授权","Project grants"):shared?tr("公共只读目录","Shared read-only directories"):tr("只在此项目中读取","Read in this project only");
+  var description=inventory?tr("只列出本机已登记的项目。撤销不会修改项目文件，也不会取消其他来源的权限。","Only projects registered on this machine. Revoking does not change project files or permissions from other sources."):
+    inherited?tr("从全局继承。停用只影响本项目，不会撤销另行添加的项目授权。","Inherited from user settings. Pausing here does not remove separate project grants."):
+    shared?tr("所有现有和未来项目均可使用。只添加不含敏感资料、可供任何项目读取和搜索的目录。","For all current and future projects. Add only folders that every project may read and search."):
+    tr("仅此项目使用，不会共享给其他项目。只添加可以整体读取和搜索的目录。","Not shared with other projects. Add only directories safe to read and search in full.");
+  var card=policyElement("section","policy-box directory-panel directory-"+route);
+  var head=policyElement("div","directory-head");
+  var heading=policyElement("h3","",title);
+  var count=policyElement("span","directory-count");
+  heading.appendChild(count);
+  var refresh=policyAction(tr("刷新","Refresh"),function(){load({})});
+  refresh.setAttribute("aria-label",tr("刷新","Refresh ")+title);
+  head.append(heading,refresh);card.append(head,policyElement("p","",description));
+  var entry=policyElement("form","policy-form");
+  var input=policyElement("input");input.type="text";input.autocomplete="off";
+  input.id=shared?"shared-directory":"policy-directory";
+  input.placeholder=tr("输入现有目录的绝对路径","Absolute path to an existing directory");
+  var label=policyElement("label","",title);label.htmlFor=input.id;label.hidden=true;
+  var add=policyAction(shared?tr("添加公共目录","Add shared folder"):tr("添加只读目录","Add directory"),function(){
+    if(!input.value.trim()){input.focus();return}
+    confirmAction("add",input.value);
+  });
+  entry.addEventListener("submit",function(e){e.preventDefault();add.click()});
+  if(editable){entry.append(label,input,add);card.appendChild(entry)}
+  var list=policyElement("div","directory-list");
+  var status=policyElement("div","directory-status");status.setAttribute("role","status");
+  card.append(list,status);container.appendChild(card);
+  var saved=null,busy=false;
+  function lock(){
+    refresh.disabled=busy;
+    input.disabled=add.disabled=busy||!saved||config.read_only;
+    list.querySelectorAll("button").forEach(function(button){button.disabled=busy||!saved||config.read_only});
+    card.setAttribute("aria-busy",String(busy));
+  }
+  function confirmAction(action,path,project){
+    if(!saved||config.read_only||busy||isSaveBusy()||directoryPending||serviceEnded)return;
+    var names={add:shared?tr("共享给所有项目？","Share with every project?"):tr("为此项目添加只读目录？","Add a read-only directory for this project?"),
+      remove:shared?tr("从所有项目移除公共目录？","Remove shared access for every project?"):tr("移除这个项目的只读授权？","Remove this project grant?"),
+      disable:tr("在本项目停用继承？","Pause for this project?"),enable:tr("在本项目恢复继承？","Resume for this project?"),
+      revoke:tr("撤销该项目的只读授权？","Revoke this project grant?")};
+    var scope=project?project.project:shared&&!isProject()?tr("此设备上的所有现有及未来项目","Every current and future project on this device"):config.target;
+    var message=tr("目录：","Folder: ")+path+"\n"+tr("范围：","Scope: ")+scope+"\n\n";
+    if(action==="add"||action==="enable")message+=tr("Remy 可代为批准 Read、Grep 和 Glob。请确认整个目录可供读取，不包含敏感文件。","Remy can approve Read, Grep and Glob. Confirm the entire directory is safe to read and contains no sensitive files.");
+    else message+=tr("仅停止本条授权。不会删除文件，也不会阻止 Claude Code 或其他规则批准读取。","Only this grant changes. Files are not deleted and other rules or Claude Code may still allow reads.");
+    var data=inventory?{id:project.id,revision:project.revision,path:path,action:action}:
+      shared?{revision:saved.revision,path:path,action:action}:{revision:saved.revision,path:path,access:action==="add"?"read":"remove"};
+    showModal(names[action],message,[{text:t("modalResetCancel"),cls:"btn",action:hideModal},
+      {text:tr("确认并立即保存","Confirm and save"),cls:"btn btn-p",action:function(){hideModal();load(data)}}]);
+  }
+  function renderRow(row,project){
+    var line=policyElement("div","policy-path");
+    line.appendChild(directoryName(row.path));
+    var op=inventory?"revoke":inherited?(row.disabled?"enable":"disable"):"remove";
+    if(inherited)line.appendChild(policyElement("span","directory-source"+(row.disabled?" paused":""),row.disabled?tr("已停用","Paused"):tr("继承","Inherited")));
+    var labels={remove:tr("移除","Remove"),disable:tr("仅此项目停用","Pause here"),enable:tr("恢复继承","Resume"),revoke:tr("撤销","Revoke")};
+    var button=policyAction(labels[op],function(){confirmAction(op,row.path,project)});
+    button.setAttribute("aria-label",labels[op]+" · "+row.path);
+    line.appendChild(button);return line;
+  }
+  function renderList(data){
+    list.replaceChildren();
+    var rows=inventory?data.projects:data.directories;
+    count.textContent=String(rows.length);
+    if(inventory){
+      rows.forEach(function(project){
+        var group=policyElement("details","directory-project");
+        var summary=policyElement("summary");
+        summary.appendChild(directoryName(project.project));
+        summary.appendChild(policyElement("span","directory-count",String(project.directories.length)));
+        group.appendChild(summary);
+        project.directories.forEach(function(row){group.appendChild(renderRow(row,project))});list.appendChild(group);
+      });
+    }else rows.forEach(function(row){list.appendChild(renderRow(row))});
+    status.classList.remove("directory-error");
+    status.textContent=rows.length?"":inventory?tr("暂无项目专属授权。","No project grants."):shared?tr("尚未添加公共目录。","No shared folders yet."):tr("尚未单独添加目录。","No project folders yet.");
+    if(data.invalid){status.classList.add("directory-error");status.textContent=tr("未能读取的项目策略数：","Unreadable project policies: ")+data.invalid}
+  }
+  function load(payload){
+    if(busy)return;
+    var writing=Object.keys(payload).length>0;
+    if(writing){
+      if(directoryPending||isSaveBusy()||serviceEnded)return;
+      directoryPending=true;
+      updateControlState();
+    }
+    busy=true;lock();status.textContent=writing?tr("正在保存…","Saving…"):tr("正在读取…","Loading…");
+    policyRequest(route,payload).then(function(data){
+      saved=data;renderList(data);
+      if(writing){
+        if(payload.action==="add"||payload.access==="read")input.value="";
+        var result=container.querySelector(".access-check .policy-result");if(result)result.textContent="";
+        if(!data.invalid)status.textContent=tr("目录设置已保存。","Directory settings saved.");
+      }
+    }).catch(function(err){
+      if(!["invalid_path","unsafe_directory","absolute_directory_required","overlap","duplicate","policy_full"].includes(err.message)){
+        saved=null;list.replaceChildren();count.textContent="";
+      }
+      status.classList.add("directory-error");status.textContent=directoryError(err.message);
+    }).finally(function(){
+      busy=false;lock();
+      if(writing){
+        directoryPending=false;updateControlState();
+        if(card.isConnected)refresh.focus({preventScroll:true});
+      }
+    });
+  }
+  load({});
+}
+function renderDirectories(container){
+  var heading=policyElement("div","directory-heading");
+  heading.appendChild(policyElement("h3","",tr("允许读取哪些目录？","Which folders can Remy approve?")));
+  heading.appendChild(policyElement("p","",tr("目录变更单独确认、立即保存。只适用于有启动项目标识的会话，不授予写入权限。","Confirmed separately and saved immediately. Requires a host project root. Never grants writes.")));
+  var state=policyElement("p","directory-state");
+  state.hidden=String((config.values||{}).REMY_PERMISSION_GATE).toLowerCase()!=="false";
+  state.textContent=tr("已保存的自动批准处于关闭状态。目录仍保留，重新开启后才生效。","Automatic approvals are currently off. These entries are retained but inactive until re-enabled.");
+  heading.appendChild(state);container.appendChild(heading);
+  directoryPanel(container,"shared");
+  directoryPanel(container,isProject()?"directories":"projects");
+}
+
 function getCurrentValue(param){
   if(param.type==="password")return "";
   if(param.key in draftValues)return draftValues[param.key];
@@ -929,10 +1294,8 @@ function getCurrentValue(param){
 
 function getGlobalValue(param){
   if(param.type==="password")return "";
-  var g=config.user_values||{};
-  if(param.key in g)return g[param.key];
-  var values=config.values||{};
-  return values[param.key]!=null?values[param.key]:param["default"];
+  var g=config.inherited_values||config.user_values||{};
+  return param.key in g?g[param.key]:param["default"];
 }
 
 function optionLabel(param,idx,optValue){
@@ -1087,7 +1450,7 @@ function createParam(param,searchGroup){
   }
 
   var toggleEl=null;
-  if(proj){
+  if(proj&&param.type!=="bool"){
     toggleEl=document.createElement("button");
     toggleEl.type="button";
     toggleEl.className="toggle"+(isOverride?" active":"");
@@ -1109,7 +1472,7 @@ function createParam(param,searchGroup){
     explicit:param.key in ((proj?config.project_values:config.user_values)||{}),
     unsavedEdit:!!modifiedKeys[param.key]
   });
-  if(restoreAction){
+  if(restoreAction&&!(proj&&param.type==="bool")){
     var restoreBtn=document.createElement("button");
     restoreBtn.type="button";
     restoreBtn.className="btn-restore";
@@ -1139,7 +1502,8 @@ function createParam(param,searchGroup){
   keyCode.className="param-key";
   keyCode.textContent=param.key;
   keyLine.appendChild(keyCode);
-  textCol.appendChild(keyLine);
+  if(param.group!=="permissions"||searchGroup)textCol.appendChild(keyLine);
+  else lbl.title=param.key;
   div.appendChild(textCol);
 
   var displayValue=isOverride?currentValue:(proj?globalValue:currentValue);
@@ -1148,8 +1512,45 @@ function createParam(param,searchGroup){
   var ctlRow=document.createElement("div");
   ctlRow.className="ctl-row";
 
-  if(param.type==="enum"||param.type==="bool"){
-    var optionValues=param.type==="bool"?["true","false"]:(param.options||[]).slice();
+  if(param.type==="bool"){
+    input=document.createElement("input");input.type="hidden";input.id="p-"+param.key;
+    input.value=String(displayValue).toLowerCase();ctlRow.appendChild(input);
+    var controls=document.createElement("div");controls.className=proj?"segments":"boolean";
+    controls.setAttribute("role","group");controls.setAttribute("aria-label",lbl.textContent);
+    function choose(value){
+      if(config.read_only||isSaveBusy())return;
+      if(proj)overrides[param.key]=value!=="inherit";
+      draftValues[param.key]=value==="inherit"?globalValue:value;
+      delete pendingRemovals[param.key];updateDirtyState();
+      var card=div.closest(".access-preferences");
+      if(card){
+        advancedShown.permissions=card.querySelector("details").open;
+        card.replaceWith(approvalSettings(visibleGroupParams({id:"permissions"})));
+        updateControlState();
+      }else renderGroups();
+      var renamed=document.getElementById("bool-"+param.key+"-"+(proj?value:"switch"));
+      if(renamed)renamed.focus({preventScroll:true});
+    }
+    if(proj){
+      ["inherit","true","false"].forEach(function(value){
+        var b=document.createElement("button");b.type="button";b.id="bool-"+param.key+"-"+value;
+        b.textContent=value==="inherit"?tr("继承","Inherit"):onOff(value);
+        b.setAttribute("aria-pressed",String(value===(isOverride?input.value:"inherit")));
+        if(param.group==="permissions"&&value==="true"&&String(globalValue).toLowerCase()==="false"){
+          b.dataset.locked="true";b.disabled=true;b.title=tr("上级已关闭，项目不能放宽","Disabled upstream; this project cannot expand access");
+        }
+        b.addEventListener("click",function(){choose(value)});controls.appendChild(b);
+      });
+    }else{
+      var sw=document.createElement("button");sw.type="button";sw.id="bool-"+param.key+"-switch";
+      sw.className="toggle"+(input.value==="true"?" active":"");sw.setAttribute("role","switch");
+      sw.setAttribute("aria-label",lbl.textContent);sw.setAttribute("aria-checked",String(input.value==="true"));
+      sw.addEventListener("click",function(){choose(input.value==="true"?"false":"true")});
+      controls.appendChild(document.createTextNode(onOff(input.value)));controls.appendChild(sw);
+    }
+    ctlRow.appendChild(controls);
+  }else if(param.type==="enum"){
+    var optionValues=(param.options||[]).slice();
     input=document.createElement("select");
     input.id="p-"+param.key;
     input.className="sel-native";
@@ -1231,7 +1632,13 @@ function createParam(param,searchGroup){
   var meta=document.createElement("div");
   meta.className="param-meta";
   var metaParts=[];
-  if(param.type!=="password")metaParts.push(t("metaDefault")+": "+(param["default"]===""?"—":param["default"]));
+  if(param.type==="bool"){
+    if(proj)metaParts.push(tr("继承值：","Inherited: ")+onOff(globalValue));
+    if(param.group==="permissions"){
+      var proposed=permissionValue(param);
+      metaParts.push(tr("保存后：","After save: ")+onOff(proposed));
+    }else if(!proj)metaParts.push(t("metaDefault")+": "+onOff(param["default"]));
+  }else if(param.type!=="password")metaParts.push(t("metaDefault")+": "+(param["default"]===""?"—":param["default"]));
   if(param.min!=null||param.max!=null)metaParts.push(t("metaRange")+": "+(param.min!=null?param.min:"")+"–"+(param.max!=null?param.max:""));
   var metaBase=document.createElement("div");
   metaBase.className="meta-base";
@@ -1260,7 +1667,7 @@ function createParam(param,searchGroup){
         tEl.setAttribute("aria-checked",String(active));
         tEl.setAttribute("aria-label",(lang==="zh-CN"?param.label_zh:param.label_en)+" · "+tLabel.textContent);
         if(!active){
-          inputEl.value=getGlobalValue({key:paramKey,"default":""});
+          inputEl.value=getGlobalValue(param);
           draftValues[paramKey]=inputEl.value;
         }
         syncSelButtons();
@@ -1310,7 +1717,7 @@ function calculateModifiedKeys(registry,serverValues,drafts,serverOverrides,draf
       return;
     }
     if(!projectMode&&removals&&removals[param.key])result[param.key]=true;
-    if(String(drafts[param.key])!==String(serverValues[param.key]))result[param.key]=true;
+    if((!projectMode||draftOverrides[param.key])&&String(drafts[param.key])!==String(serverValues[param.key]))result[param.key]=true;
     if(projectMode&&!!draftOverrides[param.key]!==!!serverOverrides[param.key])result[param.key]=true;
   });
   return result;
@@ -1439,7 +1846,9 @@ function updateFieldDecorations(){
 
 function updateControlState(){
   if(!config)return;
-  var busy=isSaveBusy()||testState==="testing";
+  var busy=isSaveBusy()||testState==="testing"||directoryPending;
+  var discard=document.getElementById("discard-btn");
+  discard.hidden=!dirty;discard.disabled=busy;
   var saveBtn=document.getElementById("save-btn");
   saveBtn.disabled=!!config.read_only||busy||!dirty;
   saveBtn.classList.toggle("is-busy",busy);
@@ -1449,12 +1858,13 @@ function updateControlState(){
   document.getElementById("exit-btn").disabled=busy||sidebarPending==="sidebarUpdating";
   document.getElementById("search-input").disabled=busy;
   document.getElementById("drawer-btn").disabled=busy;
+  document.querySelectorAll(".directory-panel").forEach(function(el){el.inert=busy});
   document.getElementById("retry-refresh-btn").style.display=saveState==="refresh_error"?"inline-flex":"none";
   var dirtyCount=Object.keys(modifiedKeys).length;
   document.getElementById("dirty-count").textContent=dirtyCount>0?(t("unsavedCount"))(dirtyCount):"";
   var navButtons=document.querySelectorAll("#nav-list .nav-item");
   for(var n=0;n<navButtons.length;n++)navButtons[n].disabled=busy;
-  var controls=document.querySelectorAll("#groups input,#groups select,#groups button,#groups .toggle");
+  var controls=document.querySelectorAll("#groups .group input,#groups .group select,#groups .group button");
   for(var i=0;i<controls.length;i++){
     if(busy)controls[i].setAttribute("data-save-disabled","true");
     if(busy)controls[i].disabled=true;
@@ -1464,6 +1874,8 @@ function updateControlState(){
       else if(!isProject()||overrides[(controls[i].id||"").slice(2)]||controls[i].tagName==="BUTTON")controls[i].disabled=false;
     }
   }
+  document.querySelectorAll("#groups [data-locked=true]").forEach(function(el){el.disabled=true});
+  if(config.read_only)document.querySelectorAll("#groups .boolean button,#groups .segments button").forEach(function(el){el.disabled=true});
   syncSelButtons();
   updateFieldDecorations();
   renderTestState();
@@ -1475,11 +1887,26 @@ function setSaveState(next){
   updateControlState();
 }
 
-function save(resetMode){
+function save(resetMode,confirmed){
+  if(directoryPending)return Promise.resolve(false);
   resetMode=typeof resetMode==="string"?resetMode:"none";
   if(config.read_only){showStatus("error",t("diagnostics"));return Promise.resolve(false)}
   if(saveState!=="idle"&&saveState!=="error"&&saveState!=="success")return Promise.resolve(false);
   if(resetMode==="none"&&!dirty)return Promise.resolve(false);
+  if(document.getElementById("modal-ov").classList.contains("show"))return Promise.resolve(false);
+  if(resetMode==="none"&&!confirmed){
+    var changes=config.registry.filter(function(p){return p.group==="permissions"&&modifiedKeys[p.key]});
+    if(changes.length)return new Promise(function(resolve){
+      var details=changes.map(function(p){return (lang==="zh-CN"?p.label_zh:p.label_en)+" : "+onOff(config.values[p.key])+" → "+onOff(permissionValue(p))}).join("\n");
+      if(modifiedKeys.REMY_PERMISSION_GATE&&permissionValue(config.registry.find(function(p){return p.key==="REMY_PERMISSION_GATE"}))==="true"){
+        details+="\n"+tr("已登记且未停用的只读目录也将恢复自动批准。","Previously registered read-only directories that are not paused will also become eligible.");
+      }
+      showModal(tr("确认权限修改","Review permission changes"),details+"\n\n"+tr("同时保存其他未保存的设置。不会修改宿主权限。","Other pending settings will also be saved. Host rules are unchanged."),[
+        {text:t("modalResetCancel"),cls:"btn",action:function(){hideModal();resolve(false)}},
+        {text:t("save"),cls:"btn btn-p",action:function(){hideModal();resolve(save("none",true))}}
+      ]);
+    });
+  }
   setSaveState("validating");
   var form={values:{},clear_secrets:[]};
   if(resetMode==="none")form=collectFormData();
@@ -1495,21 +1922,31 @@ function save(resetMode){
     return Promise.resolve(false);
   }
 
-  var payload={values:data,clear_secrets:form.clear_secrets,reset_mode:resetMode};
+  var payload={values:data,clear_secrets:form.clear_secrets,reset_mode:resetMode,revision:config.revision};
   if(resetMode==="none"&&form.remove_keys)payload.remove_keys=form.remove_keys;
   if(isProject()&&resetMode==="none"){
-    payload.overrides=[];
-    for(var k in overrides){if(overrides[k])payload.overrides.push(k)}
+    payload.inherit_keys=Object.keys(modifiedKeys).filter(function(key){
+      return !overrides[key]&&key in (config.project_values||{});
+    });
   }
   setSaveState("saving");
   return postJson("/api/save",payload)
     .then(function(r){return r.json().then(function(body){return {ok:r.ok,body:body}})})
     .then(function(response){
+      if(response.body.message==="settings_changed"){
+        setSaveState("error");
+        showStatus("error",tr("配置已在其他窗口更改。未保存，请先记录草稿，再刷新页面核对。","Settings changed elsewhere. Nothing saved. Copy your draft, then reload and review."));
+        return false;
+      }
       if(!response.ok||response.body.status!=="ok")throw new Error(response.body.message||("HTTP "+response.body.status));
       var restartPending=response.body.restart_pending||[];
       setSaveState("refreshing");
       return loadConfig(true,false).then(function(){
         applySaveOutcome(true,true);
+        if(response.body.language_sync_failed){
+          showStatus("error",tr("设置已保存，语言文件同步未确认。请运行 remy-cc sync-language，然后执行 remy-cc verify。","Settings saved, but language sync was not confirmed. Run remy-cc sync-language and verify."));
+          return false;
+        }
         if(resetMode==="none"&&restartPending.length>0)showStatus("success",t("restartPending")(restartPending.join(", ")));
         else showStatus("success",resetMode==="none"?t("saved"):(resetMode==="non_secret"?t("resetDone"):t("clearDone")));
         return true;
@@ -1521,7 +1958,7 @@ function save(resetMode){
 
 function confirmReset(){
   var title=isProject()?t("modalClearTitle"):t("modalResetTitle");
-  var message=isProject()?t("modalClearMsg"):t("modalResetMsg");
+  var message=isProject()?tr("移除常规项目覆盖，保留权限开关、目录授权和未知字段。","Remove ordinary project overrides. Keep permission switches, directory grants and unknown fields."):t("modalResetMsg");
   var confirm=isProject()?t("modalClearConfirm"):t("modalResetConfirm");
   showModal(title,message,[
     {text:t("modalResetCancel"),cls:"btn",action:hideModal},
@@ -1545,6 +1982,7 @@ function retryRefresh(){
 }
 
 function exitUI(){
+  if(directoryPending)return;
   if(dirty){
     showModal(t("modalExitTitle"),t("modalExitMsg"),[
       {text:t("modalExitCancel"),cls:"btn",action:hideModal},
@@ -1557,8 +1995,14 @@ function exitUI(){
 }
 
 function doShutdown(){
+  if(directoryPending||serviceEnded)return;
   serviceEnded=true;
-  postJson("/api/shutdown",{}).catch(function(){});
+  postJson("/api/shutdown",{}).then(function(r){
+    if(!r.ok)throw new Error("busy");
+    showClosed();
+  }).catch(function(){serviceEnded=false;showStatus("error",tr("无法确认服务已退出。请检查保存状态。","Could not confirm shutdown. Check pending saves."))});
+}
+function showClosed(){
   dirty=false;
   var ov=document.getElementById("modal-ov");
   ov.dataset.locked="true";
@@ -1606,6 +2050,7 @@ function hideModal(){
   ov.classList.remove("show");
   ov.setAttribute("aria-hidden","true");
   var target=modalReturnFocus;
+  if(target&&target.closest(".reset-menu"))target=document.getElementById("reset-label");
   modalReturnFocus=null;
   if(target&&target.isConnected)target.focus();
 }
@@ -1622,6 +2067,7 @@ function showStatus(type,msg){
 }
 
 function applySearch(rawValue){
+  if(directoryPending)return;
   searchRaw=String(rawValue==null?"":rawValue);
   searchQuery=normalizeQuery(searchRaw);
   renderGroupNav();
@@ -1658,37 +2104,13 @@ document.getElementById("logo").addEventListener("error",function(){
 });
 document.getElementById("lang-btn").addEventListener("click",toggleLang);
 document.getElementById("save-btn").addEventListener("click",function(){save("none")});
-// 磁性拉近：按钮在自身区域内向指针方向轻移，位移限于 1.5px，离开后弹性回位。
-(function(){
-  var mags=document.querySelectorAll(".mag");
-  if(!mags.length||!window.matchMedia||!window.matchMedia("(hover:hover)").matches||window.matchMedia("(prefers-reduced-motion:reduce)").matches)return;
-  var maxPull=1.5,factor=0.08;
-  var attach=function(btn){
-    var raf=null,px=0,py=0,moving=false;
-    function apply(){
-      raf=null;
-      if(!moving)return;
-      btn.style.setProperty("--mx",px.toFixed(2)+"px");
-      btn.style.setProperty("--my",py.toFixed(2)+"px");
-    }
-    btn.addEventListener("pointermove",function(e){
-      var r=btn.getBoundingClientRect();
-      var dx=e.clientX-(r.left+r.width/2);
-      var dy=e.clientY-(r.top+r.height/2);
-      px=Math.max(-maxPull,Math.min(maxPull,dx*factor));
-      py=Math.max(-maxPull,Math.min(maxPull,dy*factor));
-      moving=true;
-      if(raf===null)raf=requestAnimationFrame(apply);
-    });
-    btn.addEventListener("pointerleave",function(){
-      moving=false;
-      if(raf!==null){cancelAnimationFrame(raf);raf=null}
-      btn.style.setProperty("--mx","0px");
-      btn.style.setProperty("--my","0px");
-    });
-  };
-  for(var i=0;i<mags.length;i++)attach(mags[i]);
-})();
+document.getElementById("discard-btn").addEventListener("click",function(){
+  if(!directoryPending&&!isSaveBusy()&&dirty){initializeDraft();clearTestResult();render()}
+});
+document.addEventListener("click",function(e){
+  var menu=document.querySelector(".reset-options");
+  if(!menu.contains(e.target)||e.target.closest("button"))menu.open=false;
+});
 document.getElementById("reset-btn").addEventListener("click",confirmReset);
 document.getElementById("clear-all-btn").addEventListener("click",confirmClearAll);
 document.getElementById("retry-refresh-btn").addEventListener("click",retryRefresh);
@@ -1757,7 +2179,7 @@ document.addEventListener("keydown",function(e){
   if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault();save("none")}
 });
 window.addEventListener("beforeunload",function(e){
-  if(dirty){e.preventDefault();e.returnValue=""}
+  if(dirty||directoryPending){e.preventDefault();e.returnValue=""}
 });
 var heartbeatFailures=0;
 var HEARTBEAT_FAILURE_LIMIT=3;

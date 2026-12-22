@@ -57,8 +57,10 @@ try {
         exit $LASTEXITCODE
     }
 
-    if (-not (Get-Command tar -ErrorAction SilentlyContinue)) {
-        throw 'tar.exe is required but not found (it ships with Windows 10 1803+).'
+    # Git's GNU tar can interpret a drive letter as a remote host and does not unpack ZIPs.
+    $tarExe = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
+    if (-not (Test-Path -LiteralPath $tarExe -PathType Leaf)) {
+        throw 'Windows tar.exe is required (it ships with Windows 10 1803+).'
     }
 
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "remy-cc-$([guid]::NewGuid().ToString('N'))"
@@ -84,7 +86,7 @@ try {
         }
         Write-Host '[*] Checksum verified.'
 
-        tar -xf (Join-Path $tmpDir $asset) -C $tmpDir
+        & $tarExe -xf (Join-Path $tmpDir $asset) -C $tmpDir
         if ($LASTEXITCODE -ne 0) { throw "archive extraction failed: $asset" }
         $bin = Join-Path $tmpDir 'remy-cc.exe'
         if (-not (Test-Path $bin)) { throw 'archive did not contain remy-cc.exe' }

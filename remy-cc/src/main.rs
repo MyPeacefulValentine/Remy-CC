@@ -104,6 +104,8 @@ enum DaemonCommand {
         #[arg(long)]
         with_session_sidebar: bool,
     },
+    /// Reconcile installed language files with the saved user language
+    SyncLanguage,
     /// Manage the bundled session sidebar (Preview); changes apply on next Claude Code start
     Sidebar {
         #[arg(value_enum)]
@@ -200,6 +202,7 @@ fn main() -> ExitCode {
         } => {
             return install::run_install(lang, non_interactive, with_session_sidebar);
         }
+        DaemonCommand::SyncLanguage => return install::run_sync_language(),
         DaemonCommand::Sidebar { action } => return install::sidebar::run(action),
         DaemonCommand::Verify => {
             return install::run_verify();
@@ -271,6 +274,7 @@ fn main() -> ExitCode {
         | DaemonCommand::Scan { .. }
         | DaemonCommand::Mcp
         | DaemonCommand::Install { .. }
+        | DaemonCommand::SyncLanguage
         | DaemonCommand::Sidebar { .. }
         | DaemonCommand::Verify
         | DaemonCommand::Update
