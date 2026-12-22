@@ -22,6 +22,7 @@ from typing import ClassVar, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import remy_config
+import permission_policy as policy
 
 HEARTBEAT_INTERVAL = 2
 IDLE_POLL_INTERVAL = 5
@@ -35,7 +36,8 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 RESET_MODES = frozenset({"none", "non_secret", "all"})
 TEST_SECRET_ACTIONS = frozenset({"preserve", "replace", "clear"})
 REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
-LOCK_FILE = Path.home() / ".claude" / ".config_ui.lock"
+LOCK_FILE = remy_config.user_config_path().parent / ".config_ui.lock"
+_REVISION_KEY = secrets.token_bytes(32)
 PARAM_REGISTRY = remy_config.registry_for_ui()
 GROUPS = list(remy_config.GROUPS)
 SESSION_TOKEN_PLACEHOLDER = "__REMY_SESSION_TOKEN__"
@@ -108,6 +110,12 @@ def _document_values(path, project=False, strict=True):
     values = document["values"]
     unknown = sorted(key for key in values if key not in remy_config.FIELD_SPECS)
     return values, unknown, diagnostics
+
+
+def _revision(mode, user_values, project_values):
+    # The browser must not receive a reusable fingerprint of a saved API key.
+    payload = json.dumps([mode, user_values, project_values], sort_keys=True).encode()
+    return hmac.digest(_REVISION_KEY, payload, 'sha256').hex()
 
 
 def _safe_values(values):
@@ -420,7 +428,14 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
         if self.path != "/api/config":
             self._send_json({"status": "error", "message": "not_found"}, 404)
             return
-        snapshot = remy_config.load_config(self.project_root, strict=False)
+        if self.mode == 'project' and self.target_path:
+            try:
+                remy_config.check_project_target(self.target_path)
+            except (remy_config.ConfigError, OSError, RuntimeError):
+                self._send_json({'status': 'error', 'message': 'invalid_project_target'}, 409)
+                return
+        inherited = remy_config.load_config(strict=False, include_project=False)
+        snapshot = remy_config.load_config(self.project_root, strict=False) if self.mode == 'project' else inherited
         user_values, user_unknown, user_diagnostics = _document_values(
             remy_config.user_config_path(), strict=False
         )
@@ -443,9 +458,12 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
         }
         self._send_json({
             "mode": self.mode,
+            "revision": _revision(self.mode, user_values, project_values),
             "target": str(self.target_path or remy_config.user_config_path()),
             "values": _safe_values(snapshot.raw_values),
             "sources": dict(snapshot.sources),
+            "inherited_values": _safe_values(inherited.raw_values),
+            "inherited_sources": dict(inherited.sources),
             "user_values": _safe_values(user_values),
             "project_values": _safe_values(project_values),
             "secret_state": secret_state,
@@ -487,56 +505,65 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
         project = self.mode == "project"
         if project and remove_requested:
             raise remy_config.ConfigError("remove_keys is unavailable for project configuration")
-        overrides = data.get("overrides", []) if project else []
-        if not isinstance(overrides, list) or any(not isinstance(key, str) for key in overrides):
-            raise remy_config.ConfigError("overrides must be a string list")
-        if reset_mode != "none" and (updates or clear_secrets or overrides or remove_requested):
-            raise remy_config.ConfigError("reset_mode cannot be combined with values, clear_secrets, remove_keys, or overrides")
+        revision = data.get("revision")
+        if not isinstance(revision, str) or len(revision) != 64:
+            raise remy_config.ConfigError("Reload settings before saving")
+        if "overrides" in data:
+            raise remy_config.ConfigError("The override list is obsolete; reload settings")
+        inherit = data.get("inherit_keys", [])
+        if (not isinstance(inherit, list) or any(not isinstance(k, str) for k in inherit)
+                or len(set(inherit)) != len(inherit) or (inherit and not project)
+                or any(k not in remy_config.FIELD_SPECS or not remy_config.FIELD_SPECS[k].project_allowed
+                       or k in updates for k in inherit) or (project and clear_secrets)):
+            raise remy_config.ConfigError("Invalid fields to inherit")
+        if set(updates).intersection(remove_requested):
+            raise remy_config.ConfigError("A field cannot be set and removed together")
+        if reset_mode != "none" and (updates or clear_secrets or inherit or remove_requested):
+            raise remy_config.ConfigError("Reset cannot be combined with an edit")
         if project and reset_mode == "non_secret":
             raise remy_config.ConfigError("non_secret reset is unavailable for project configuration")
         target = self.target_path if project else remy_config.user_config_path()
         if target is None:
             raise remy_config.ConfigError("Project target is not configured")
-        inspected = remy_config.inspect_document(target, project=project)
-        if inspected["exists"] and not inspected["valid"]:
-            raise remy_config.ConfigError("Configuration is read-only until file errors are corrected")
-        if reset_mode == "non_secret":
-            remy_config.reset_non_secret_values(target, project=False)
-        elif reset_mode == "all":
-            remy_config.reset_known_values(target, project=project)
-        else:
-            remove_keys = list(remove_requested)
-            if project:
-                allowed = set(overrides)
-                updates = {key: value for key, value in updates.items() if key in allowed}
-                current, _, _ = _document_values(target, project=True)
-                remove_keys = [
-                    key for key in remy_config.FIELD_SPECS
-                    if key in current and key not in allowed
-                ]
-            remy_config.save_config(
-                target,
-                updates,
-                remove_keys=remove_keys,
-                clear_secrets=clear_secrets,
-                project=project,
-            )
-        snapshot = remy_config.load_config(self.project_root, strict=True)
-        if not project:
-            claude_home = remy_config.user_config_path().parent
-            lang = str(snapshot.get("REMY_LANG", "en"))
-            patch_script = claude_home / "remy-src" / "patch_descriptions.py"
-            if patch_script.exists():
-                subprocess.run(
-                    [sys.executable, str(patch_script), "--claude-home", str(claude_home), "--lang", lang],
-                    check=False,
-                )
+        if project:
+            remy_config.check_project_target(target)
+        previous_language = None
+
+        def check_current(current):
+            nonlocal previous_language
+            user = _document_values(remy_config.user_config_path())[0] if project else current
+            if revision != _revision(self.mode, user, current if project else {}):
+                raise remy_config.ConfigConflict('settings_changed')
+            previous_language = user.get('REMY_LANG', 'en')
+
+        remove = inherit if project else remove_requested
+        if reset_mode != 'none':
+            remove = remy_config.reset_keys(reset_mode == 'all')
+        saved = remy_config.save_config(target, updates, remove_keys=remove, clear_secrets=clear_secrets,
+                                        project=project, check_current=check_current)
+        language = saved['values'].get('REMY_LANG', 'en')
+        sync_failed = False
+        if not project and language != previous_language:
+            binary = _sidebar_binary()
+            if binary is not None:
+                try:
+                    result = subprocess.run([str(binary), 'sync-language'], cwd=str(binary.parent),
+                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL, timeout=30, check=False)
+                    sync_failed = result.returncode != 0
+                except (OSError, subprocess.TimeoutExpired):
+                    sync_failed = True
+            elif (target.parent / 'remy-src' / 'config_ui.py').is_file():
+                sync_failed = True
         restart_pending = sorted(
             key for key in updates
             if key in remy_config.FIELD_SPECS
             and remy_config.FIELD_SPECS[key].restart_scope != "immediate"
         ) if reset_mode == "none" else []
-        self._send_json({"status": "ok", "restart_pending": restart_pending})
+        response = {"status": "ok", "restart_pending": restart_pending}
+        if sync_failed:
+            response["language_sync_failed"] = True
+        self._send_json(response)
 
     def _test_llm(self, data):
         if self.mode != "global":
@@ -561,7 +588,7 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
         if not data["model"].strip():
             return _test_result("missing_config", time.monotonic())
         if action == "preserve":
-            api_key = str(remy_config.load_config(self.project_root, strict=True).get("REMY_LLM_API_KEY", ""))
+            api_key = str(remy_config.load_config(strict=True, include_project=False).get("REMY_LLM_API_KEY", ""))
         elif action == "clear":
             api_key = ""
         return _probe_llm(api_key, data["base_url"], data["model"])
@@ -586,7 +613,7 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
             if enabled is not None:
                 # Recheck the same file and environment diagnostics as /api/config
                 # without trusting the browser's read_only flag or the file cache.
-                remy_config.load_config(self.project_root, strict=True)
+                remy_config.load_config(strict=True, include_project=False)
             state = _run_sidebar(enabled)
             if state is None:
                 self._send_json({"status": "error", "message": "sidebar_unavailable"}, 503)
@@ -600,6 +627,53 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
             ConfigHandler._end_request()
             ConfigHandler.sidebar_lock.release()
 
+    def _permission_request(self, data):
+        project = self.mode == 'project'
+        route = self.path.rsplit('/', 1)[-1]
+        if (self.mode not in ('project', 'global') or (project and not self.project_root) or
+                (not project and route in ('directories', 'check')) or (project and route == 'projects')):
+            self._send_json({'status': 'error', 'message': 'wrong_scope'}, 403)
+            return
+        root = policy.normalized(self.project_root) if project else None
+        try:
+            if root is not None:
+                remy_config.check_project_target(remy_config.project_config_path(root))
+            if not isinstance(data, dict):
+                raise ValueError('invalid_request')
+            if data and route != 'check' and remy_config.load_config(root, include_project=project).diagnostics:
+                raise ValueError('read_only')
+            if route == 'check':
+                if (set(data) != {'tool', 'path'} or data['tool'] not in policy.READ_TOOLS + policy.WRITE_TOOLS or
+                        not isinstance(data['path'], str) or not data['path'].strip()):
+                    raise ValueError('invalid_request')
+                result = policy.evaluate(root, root, data['tool'], data['path'], bound=True)
+            elif route == 'projects':
+                if data:
+                    if set(data) != {'id', 'revision', 'path', 'action'} or data['action'] != 'revoke':
+                        raise ValueError('invalid_request')
+                    policy.revoke_project(data['id'], data['revision'], data['path'])
+                result = policy.project_grants()
+            elif route == 'shared':
+                if not data:
+                    result = policy.shared_view(root)
+                elif set(data) == {'revision', 'path', 'action'}:
+                    result = policy.change_shared(root, data['revision'], data['path'], data['action'])
+                else:
+                    raise ValueError('invalid_request')
+            elif not data:
+                result = policy.grant_view(root)
+            elif set(data) == {'revision', 'path', 'access'}:
+                rows = policy.change_grant(root, data['revision'], data['path'], data['access'])
+                result = {'directories': rows, 'revision': policy.grant_revision(rows)}
+            else:
+                raise ValueError('invalid_request')
+            self._send_json({'status': 'ok', **result})
+        except (ValueError, OSError, RecursionError, remy_config.ConfigError) as exc:
+            codes = {'stale_policy', 'unsafe_directory', 'invalid_path', 'absolute_directory_required',
+                     'overlap', 'duplicate', 'policy_full', 'read_only', 'invalid_request'}
+            code = str(exc) if str(exc) in codes else 'invalid_policy'
+            self._send_json({'status': 'error', 'message': code}, 409 if code == 'stale_policy' else 400)
+
     def do_POST(self):
         self.close_connection = True
         if not self._valid_post_source():
@@ -608,6 +682,14 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
         data = self._read_json_body()
         if data is None:
             return
+        if self.path in ('/api/permissions/check', '/api/permissions/directories',
+                         '/api/permissions/shared', '/api/permissions/projects'):
+            ConfigHandler._begin_request()
+            try:
+                self._permission_request(data)
+            finally:
+                ConfigHandler._end_request()
+            return
         if self.path in ("/api/sidebar/status", "/api/sidebar"):
             self._sidebar(data)
             return
@@ -615,6 +697,8 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
             ConfigHandler._begin_request()
             try:
                 self._save(data)
+            except remy_config.ConfigConflict:
+                self._send_json({"status": "error", "message": "settings_changed"}, 409)
             except (remy_config.ConfigError, OSError) as exc:
                 self._send_json({"status": "error", "message": str(exc)}, 400)
             except Exception as exc:
@@ -638,6 +722,9 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
                 ConfigHandler.test_lock.release()
             return
         if self.path == "/api/shutdown":
+            if ConfigHandler._active_request_count():
+                self._send_json({"status": "error", "message": "busy"}, 409)
+                return
             if data != {}:
                 self._send_json({"status": "error", "message": "shutdown_payload_must_be_empty"}, 400)
                 return
@@ -661,7 +748,7 @@ _managed_state: Optional[_ManagedState] = None
 
 
 def _managed_idle_timeout():
-    snapshot = remy_config.load_config(None, strict=False)
+    snapshot = remy_config.load_config(strict=False, include_project=False)
     value = snapshot.get("REMY_CONFIG_UI_IDLE_TIMEOUT", 0)
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         return 0
@@ -700,7 +787,8 @@ def main(mode="global", target_path=None, managed=False):
     ConfigHandler.html_path = Path(__file__).resolve().parent / "config_ui.html"
     ConfigHandler.mode = mode
     if mode == "project" and target_path:
-        project_dir = Path(target_path).resolve()
+        project_dir = Path(policy.validate_project(target_path))
+        remy_config.check_project_target(remy_config.project_config_path(project_dir))
         claude_dir = project_dir / ".claude"
         claude_dir.mkdir(parents=True, exist_ok=True)
         ConfigHandler.project_root = project_dir

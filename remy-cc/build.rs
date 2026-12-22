@@ -30,6 +30,7 @@ const DEPLOY_FILES: &[&str] = &[
     "remy-assets/logo.svg",
     "remy-src/patch_descriptions.py",
     "remy-src/remy_config.py",
+    "remy-src/permission_policy.py",
 ];
 
 /// Install inputs embedded standalone (not deployed as files).

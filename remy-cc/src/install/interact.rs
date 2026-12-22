@@ -68,14 +68,39 @@ pub(crate) fn existing_config_lang(claude_root: &Path) -> String {
     }
 }
 
-/// Persists `REMY_LANG` into the deployed remy-config.json, preserving other
-/// values; a missing or corrupt document is replaced with a fresh one.
+pub(super) fn language_document(claude_root: &Path) -> std::io::Result<Value> {
+    let path = claude_root.join("remy-config.json");
+    if !path.try_exists()? {
+        return Ok(serde_json::json!({"schema_version": "1.0.0", "values": {}}));
+    }
+    storage::load_json(&path)
+        .ok()
+        .filter(|doc| doc["schema_version"] == "1.0.0" && doc["values"].is_object())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "invalid {}: repair the file before installing",
+                    path.display()
+                ),
+            )
+        })
+}
+
+/// The config UI and installer share the same byte-range lock.
 pub(crate) fn save_language(claude_root: &Path, language: &str) -> std::io::Result<()> {
     let path = claude_root.join("remy-config.json");
-    let mut document = storage::load_json(&path)
-        .ok()
-        .filter(|value| value.get("values").is_some_and(Value::is_object))
-        .unwrap_or_else(|| serde_json::json!({"schema_version": "1.0.0", "values": {}}));
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(claude_root.join(".remy-config.lock"))?;
+    lock.try_lock().map_err(std::io::Error::other)?;
+    let mut document = language_document(claude_root)?;
+    if document["values"]["REMY_LANG"] == language {
+        return Ok(());
+    }
     document["values"]["REMY_LANG"] = Value::String(language.to_string());
     storage::atomic_write_json(&path, &document)
 }
@@ -340,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn save_language_preserves_other_values_and_replaces_corrupt_documents() {
+    fn save_language_preserves_other_values_and_rejects_corrupt_documents() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("remy-config.json");
         storage::atomic_write_json(
@@ -353,10 +378,8 @@ mod tests {
         assert_eq!(document["values"]["REMY_LANG"], "zh-CN");
         assert_eq!(document["values"]["OPENAI_MAX_WORKERS"], "5");
         std::fs::write(&path, "{broken").expect("corrupt");
-        save_language(dir.path(), "en").expect("save");
-        let document = storage::load_json(&path).expect("load");
-        assert_eq!(document["values"]["REMY_LANG"], "en");
-        assert_eq!(document["schema_version"], "1.0.0");
+        assert!(save_language(dir.path(), "en").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
     }
 
     #[test]

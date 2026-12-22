@@ -51,6 +51,24 @@ pub(crate) fn resolve_roots() -> Result<Roots, String> {
     })
 }
 
+pub(crate) const POST_INSTALL_FAILED: u8 = 3;
+
+pub(crate) fn run_sync_language() -> ExitCode {
+    match resolve_roots()
+        .map_err(InstallError::runtime)
+        .and_then(|roots| ops::sync_language(&roots))
+    {
+        Ok(count) => {
+            println!("remy-cc sync-language: {count} file(s) updated");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("remy-cc sync-language: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// `remy-cc verify` entry.
 pub(crate) fn run_verify() -> ExitCode {
     let roots = match resolve_roots() {
@@ -180,8 +198,8 @@ pub(crate) fn run_install(
                 println!("  [i] Session Sidebar (Preview): restart Claude Code to load it.");
             }
             if report.post_commit_failed {
-                eprintln!("remy-cc install: committed but post-install configuration failed");
-                ExitCode::from(1)
+                eprintln!("remy-cc install: files committed, configuration incomplete. Correct the errors above, then run remy-cc install --non-interactive and remy-cc verify.");
+                ExitCode::from(POST_INSTALL_FAILED)
             } else {
                 ExitCode::SUCCESS
             }

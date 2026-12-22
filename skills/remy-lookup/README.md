@@ -1,20 +1,11 @@
-# remy-lookup (Index Viewer)
+# View the saved index overview
 
-remy-lookup displays the current semantic code index from `.claude/logic_tree_view.md`. If the index does not exist, it offers to generate one.
+[简体中文](README_zh.md) · [Build or update the index](../remy-index/README.md)
 
-## When to Use
+Enter `/remy-lookup` in Claude Code to display the last generated `.claude/logic_tree_view.md`. If the file exists, the skill reads it without scanning source or generating summaries.
 
-- To view the project's function/class structure and architecture layers
-- To check the current state of the logic index before or after updates
+- **Check coverage.** A normal view lists file, symbol and cluster counts, then the cluster names, file counts and available summaries. A missing summary does not mean structural data is missing.
+- **Check the timestamp.** It reflects the index time recorded in the database when the view was generated, not the current time. The view may predate a scan and does not establish an MCP connection.
+- **Need detail?** In a session connected to `remy-index` MCP, ask Claude to list a cluster's files with `query_cluster_files`, or locate a function and its callers with `query_symbol` and `query_callers`.
 
-## Workflow
-
-1. Checks if `.claude/logic_tree_view.md` exists.
-2. **If found**: Reads and displays the content.
-3. **If missing**: Asks the user whether to run `/remy-index` to generate it.
-
-## Related Files
-
-| File | Purpose |
-| :--- | :--- |
-| `SKILL.md` | Protocol definition (loaded by Claude Code) |
+If the view is missing, the skill asks whether to run `/remy-index`. The database may still exist. Generation can contact a model service; decline if you only want to view existing information.

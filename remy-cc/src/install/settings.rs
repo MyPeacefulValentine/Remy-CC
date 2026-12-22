@@ -284,29 +284,44 @@ pub(crate) fn merge_settings_document(
         .as_array()
         .filter(|items| items.iter().all(Value::is_string))
         .ok_or_else(|| InstallError::metadata("settings template permissions must be strings"))?;
-    let result_object = result.as_object_mut().expect("checked above");
-    let permissions_section = result_object
-        .entry("permissions")
-        .or_insert_with(|| Value::Object(Map::new()));
-    let permissions_section = permissions_section
-        .as_object_mut()
-        .ok_or_else(|| InstallError::metadata("settings permissions must be an object"))?;
-    let allow = permissions_section
-        .entry("allow")
-        .or_insert_with(|| Value::Array(Vec::new()));
-    let allow = allow
-        .as_array_mut()
-        .ok_or_else(|| InstallError::metadata("settings permissions.allow must be an array"))?;
-    let prior_permissions: Vec<&str> = prior_claim
-        .map(|claim| claim.permissions.iter().map(String::as_str).collect())
-        .unwrap_or_default();
-    for permission in template_permissions {
-        let text = permission.as_str().expect("filtered above");
-        if !allow.iter().any(|item| item.as_str() == Some(text)) {
-            allow.push(permission.clone());
-            claim.permissions.push(text.to_string());
-        } else if prior_permissions.contains(&text) {
-            claim.permissions.push(text.to_string());
+    // A missing grant on reinstall may be an explicit revocation. New template
+    // defaults must not grant access to an existing installation either.
+    if let Some(previous) = prior_claim {
+        if let Some(allow) = result
+            .get("permissions")
+            .and_then(|p| p.get("allow"))
+            .and_then(Value::as_array)
+        {
+            claim.permissions = previous
+                .permissions
+                .iter()
+                .filter(|rule| {
+                    allow
+                        .iter()
+                        .any(|item| item.as_str() == Some(rule.as_str()))
+                })
+                .cloned()
+                .collect();
+        }
+    } else {
+        let permissions = result
+            .as_object_mut()
+            .expect("checked above")
+            .entry("permissions")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .ok_or_else(|| InstallError::metadata("settings permissions must be an object"))?;
+        let allow = permissions
+            .entry("allow")
+            .or_insert_with(|| serde_json::json!([]))
+            .as_array_mut()
+            .ok_or_else(|| InstallError::metadata("settings permissions.allow must be an array"))?;
+        for permission in template_permissions {
+            let text = permission.as_str().expect("filtered above");
+            if !allow.contains(permission) {
+                allow.push(permission.clone());
+                claim.permissions.push(text.to_string());
+            }
         }
     }
 
@@ -335,7 +350,6 @@ pub(crate) fn merge_settings_document(
             }
         }
     }
-    result_object.remove("mcpServers");
 
     Ok((result, claim))
 }
@@ -439,18 +453,13 @@ pub(crate) fn verify_settings_claim(
             .ok_or_else(|| InstallError::metadata("settings permissions must be an object"))?,
         None => &Map::new(),
     };
-    let allow = match permissions_section.get("allow") {
-        Some(value) => value
-            .as_array()
-            .ok_or_else(|| InstallError::metadata("settings permissions.allow must be an array"))?,
-        None => &Vec::new(),
-    };
-    for permission in &claim.permissions {
-        if !allow.iter().any(|item| item.as_str() == Some(permission)) {
-            return Err(InstallError::runtime(
-                "a managed settings permission was modified",
-            ));
-        }
+    if permissions_section
+        .get("allow")
+        .is_some_and(|v| !v.is_array())
+    {
+        return Err(InstallError::metadata(
+            "settings permissions.allow must be an array",
+        ));
     }
     Ok(())
 }
@@ -728,7 +737,7 @@ mod tests {
         assert_eq!(merged["outputStyle"], "user-style");
         let allow = merged["permissions"]["allow"].as_array().expect("allow");
         assert!(allow.iter().any(|p| p == "Skill(user-skill)"));
-        assert!(merged.get("mcpServers").is_none());
+        assert_eq!(merged["mcpServers"], json!({"stale": {}}));
         assert!(!claim.permissions.contains(&"Skill(user-skill)".to_string()));
     }
 
@@ -747,6 +756,22 @@ mod tests {
         assert!(second_claim
             .permissions
             .contains(&"Skill(remy-index)".to_string()));
+    }
+
+    #[test]
+    fn upgrades_never_restore_revoked_grants_or_add_new_defaults() {
+        let (mut settings, mut prior) = merge(json!({}), None);
+        prior.permissions.push("Bash".into());
+        settings["permissions"] = json!({"allow":["Bash", "Skill(user)"], "deny":["Edit(.env)"]});
+        verify_settings_claim(&settings, &prior).expect("optional grants");
+        let (next, claim) = merge(settings.clone(), Some(&prior));
+        assert_eq!(next, settings);
+        assert_eq!(claim.permissions, ["Bash"]);
+        assert_eq!(merge(next, Some(&claim)).0, settings);
+        settings.as_object_mut().unwrap().remove("permissions");
+        let (next, claim) = merge(settings.clone(), Some(&prior));
+        assert_eq!(next, settings);
+        assert!(claim.permissions.is_empty());
     }
 
     #[test]

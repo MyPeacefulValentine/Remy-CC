@@ -45,6 +45,10 @@ def _write(path, values, schema="1.0.0"):
 def ui_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
+    monkeypatch.delenv('REMY_CC_HOME', raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home if cls else home))
     monkeypatch.setattr(config_ui.Path, "home", classmethod(lambda cls: home if cls else home))
     for key in remy_config.FIELD_SPECS:
@@ -77,6 +81,9 @@ def _server():
 
 
 def _request(port, method, path, payload=None, headers=None, add_post_auth=True):
+    if method == 'POST' and path == '/api/save' and isinstance(payload, dict) and 'revision' not in payload:
+        _, current, _ = _request(port, 'GET', '/api/config')
+        payload = dict(payload, revision=current.get('revision'))
     body = None if payload is None else json.dumps(payload).encode("utf-8")
     request_headers = dict(headers or {})
     if method == "POST":
@@ -189,6 +196,8 @@ def _sidebar_request(path, data=None, *, headers=None, method="POST", raw=None):
     handler.path = path
     handler.expected_authority = "127.0.0.1:12345"
     handler.expected_origin = "http://" + handler.expected_authority
+    if path == '/api/save' and isinstance(data, dict):
+        data = dict(data, revision=_sidebar_request('/api/config', method='GET')[1]['revision'])
     body = json.dumps(data).encode() if raw is None else raw
     handler.rfile = io.BytesIO(body)
     handler.headers = {"Host": handler.expected_authority, "Origin": handler.expected_origin,
@@ -333,11 +342,11 @@ def test_project_rejects_secret_and_removes_disabled_override(ui_home, tmp_path)
     with _server() as port:
         status, _, _ = _request(port, "POST", "/api/save", {
             "values": {"REMY_LANG": "en", "REMY_LLM_API_KEY": FAKE_SECRET},
-            "overrides": ["REMY_LANG", "REMY_LLM_API_KEY"],
+            "inherit_keys": [],
         })
         assert status == 400
         status, payload, _ = _request(port, "POST", "/api/save", {
-            "values": {"REMY_LANG": "en"}, "overrides": ["REMY_LANG"]
+            "values": {"REMY_LANG": "en"}, "inherit_keys": ["REMY_LLM_MAX_WORKERS"]
         })
         test_status, _, _ = _request(port, "POST", "/api/test-llm", _test_payload("http://127.0.0.1:1"))
     assert status == 200 and payload["status"] == "ok"
@@ -414,9 +423,9 @@ def test_get_registry_exposes_ui_metadata(ui_home):
         status, payload, _ = _request(port, "GET", "/api/config")
     assert status == 200
     registry = payload["registry"]
-    assert len(registry) == 62
+    assert len(registry) == 64
     assert [group["id"] for group in payload["groups"]] == [
-        "llm_api", "index_generation", "injection", "mcp", "summary", "timeline", "system",
+        "llm_api", "index_generation", "injection", "mcp", "summary", "timeline", "permissions", "system",
     ]
     for row in registry:
         assert row["label_en"] and row["label_zh"]
@@ -1201,3 +1210,165 @@ def test_managed_arm_direct_run_prints_banner_not_json(ui_home, tmp_path, monkey
 class _FakeTimer:
     def start(self):
         return None
+
+
+def test_local_read_scope_is_project_bound_and_rejects_stale_writes(ui_home, tmp_path):
+    project, shared = tmp_path/'sample', tmp_path/'resources'
+    project.mkdir()
+    shared.mkdir()
+    directories = '/api/permissions/directories'
+    check = '/api/permissions/check'
+    request = {'revision': config_ui.policy.grant_view(project)['revision'], 'access':'read', 'path':str(shared)}
+    with _server() as port:
+        assert _request(port,'POST',directories,request)[0] == 403
+        config_ui.ConfigHandler.mode = 'project'
+        config_ui.ConfigHandler.project_root = project
+        config_ui.ConfigHandler.target_path = project/'.claude'/'remy-config.json'
+        assert _request(port,'POST',directories,request,add_post_auth=False)[0] == 403
+        assert _request(port,'POST',directories,dict(request,access='write'))[0] == 400
+        assert _request(port,'POST',directories,dict(request,path=str(ui_home)))[0] == 400
+        assert _request(port,'POST',directories,dict(request,root=str(shared)))[0] == 400
+        assert _request(port,'POST',directories,request)[0] == 200
+        assert _request(port,'POST',directories,request)[0] == 409
+        assert not (project/'.claude').exists()
+        data={'tool':'Read','path':str(shared/'sample.txt')}
+        assert _request(port,'POST',check,data)[1]['gate'] == 'allow'
+        result=_request(port,'POST',check,dict(data,tool='Edit'))[1]
+        assert result['gate']=='pass' and result['guard']=='ask'
+        assert _request(port,'POST',check,dict(data,tool='Bash'))[0]==400
+        assert not (shared/'sample.txt').exists()
+
+
+def test_shared_grants_require_auth_and_scope(ui_home, tmp_path):
+    shared = '/api/permissions/shared'
+    projects = '/api/permissions/projects'
+    a, docs, other = (tmp_path / name for name in ('project', 'manuals', 'other'))
+    for folder in (a, docs, other):
+        folder.mkdir()
+    policy = config_ui.policy
+    rows = policy.change_grant(a, policy.grant_view(a)["revision"], str(other), 'read')
+    with _server() as port:
+        def post(url, data):
+            return _request(port, 'POST', url, data)[:2]
+        for url in (shared, projects):
+            assert _request(port, 'POST', url, {}, add_post_auth=False)[0] == 403
+            assert _request(port, 'POST', url, {}, headers={'Origin':'https://untrusted.invalid'})[0] == 403
+        _, view = post(shared, {})
+        request = {'path':str(docs), 'action':'add', 'revision':view['revision']}
+        assert post(shared, dict(request, action='write'))[0] == 400
+        assert post(shared, dict(request, root=str(a)))[0] == 400
+        status, added = post(shared, request)
+        assert status == 200
+        assert post(shared, request)[0] == 409
+        directory = added['directories'][0]['path']
+        record, = post(projects, {})[1]['projects']
+        revoke = {'action':'revoke', 'id':record['id'], 'path':rows[0]['path'], 'revision':record['revision']}
+        assert post(projects, dict(revoke, id='../shared'))[0] == 400
+        config_ui.ConfigHandler.mode = 'project'
+        config_ui.ConfigHandler.project_root = a
+        config_ui.ConfigHandler.target_path = a/'.claude'/'remy-config.json'
+        assert post(projects, {})[0] == post(projects, revoke)[0] == 403
+        assert post(shared, request)[0] == 400
+        check = {'tool':'Read', 'path':str(docs / 'file')}
+        assert post('/api/permissions/check', check)[1]['source'] == 'shared'
+        assert post(shared, {'action':'disable', 'path':directory, 'revision':added['revision']})[0] == 200
+        assert post('/api/permissions/check', check)[1]['reason'] == 'shared_disabled'
+        config_ui.ConfigHandler.mode = 'global'
+        config_ui.ConfigHandler.project_root = None
+        config_ui.ConfigHandler.target_path = None
+        assert post(projects, revoke)[0] == 409
+        record, = post(projects, {})[1]['projects']
+        assert post(projects, dict(revoke, revision=record['revision']))[1]['projects'] == []
+        assert not list(a.iterdir())
+        assert policy.shared_view(a)['directories'][0]['disabled']
+
+def test_config_revision_conflict_does_not_reactivate_grants(ui_home, tmp_path):
+    project = tmp_path / 'checkout'
+    target = project / '.claude' / 'remy-config.json'
+    config_ui.ConfigHandler.mode = 'project'
+    config_ui.ConfigHandler.project_root = project
+    config_ui.ConfigHandler.target_path = target
+    key = 'REMY_PERMISSION_GATE'
+    with _server() as port:
+        revision = _request(port, 'GET', '/api/config')[1]['revision']
+        assert _request(port, 'POST', '/api/save', {'revision': revision, 'values': {key: 'false'}})[0] == 200
+        original = target.read_bytes()
+        stale = {'revision': revision, 'values': {'REMY_BANNER_ENABLED':'false'}}
+        assert _request(port, 'POST', '/api/save', stale)[0] == 409
+        assert target.read_bytes() == original
+        assert _request(port, 'POST', '/api/save', {'values':stale['values']})[0] == 200
+        assert remy_config.load_config(project).get(key) is False
+        assert _request(port, 'POST', '/api/save', {'reset_mode':'all'})[0] == 200
+        assert remy_config.read_document(target, project=True)['values'] == {key:'false'}
+        assert _request(port, 'POST', '/api/save', {'inherit_keys':[key]})[0] == 200
+        assert remy_config.load_config(project).get(key) is True
+
+
+def test_user_reset_preserves_disabled_permissions(ui_home):
+    path = ui_home / '.claude' / 'remy-config.json'
+    _write(path, {'REMY_PERMISSION_GATE':'false', 'REMY_PERMISSION_SUITE_READ':'false', 'REMY_LANG':'en'})
+    with _server() as port:
+        for mode in ('non_secret', 'all'):
+            assert _request(port, 'POST', '/api/save', {'reset_mode':mode})[0] == 200
+            assert remy_config.read_document(path)['values'] == {'REMY_PERMISSION_GATE':'false', 'REMY_PERMISSION_SUITE_READ':'false'}
+
+
+def test_home_as_project_refused_before_migration_and_save(ui_home):
+    target = ui_home / '.claude' / 'remy-config.json'
+    _write(target, {'REMY_PERMISSION_GATE':'false'})
+    with pytest.raises(remy_config.ConfigError):
+        config_ui.main('project', ui_home, managed=True)
+    config_ui.ConfigHandler.project_root = ui_home
+    config_ui.ConfigHandler.target_path = target
+    with _server() as port:
+        assert _request(port,'GET','/api/config')[0] == 409
+        assert _request(port,'POST','/api/save',{'revision':'0'*64,'inherit_keys':['REMY_PERMISSION_GATE']})[0]==400
+    assert remy_config.read_document(target)['values']['REMY_PERMISSION_GATE']=='false'
+
+
+def test_global_actions_ignore_daemon_project(sidebar_ui, tmp_path, monkeypatch):
+    bad = tmp_path / 'invalid-project'
+    (bad / '.claude').mkdir(parents=True)
+    (bad / '.claude' / 'remy-config.json').write_text('{', encoding='utf8')
+    monkeypatch.setattr(remy_config, 'discover_project_root', lambda: bad)
+    assert _sidebar_request('/api/sidebar', {'enabled':True})[0] == 200
+    monkeypatch.setattr(config_ui, '_probe_llm', lambda *args: {'category':'success'})
+    body = _test_payload('https://service.invalid', action='preserve')
+    assert _sidebar_request('/api/test-llm', body)[0] == 200
+    assert config_ui._managed_idle_timeout() == 0
+
+
+def test_directory_revoke_request_has_bounded_size(ui_home, tmp_path):
+    project = tmp_path / 'p'
+    project.mkdir()
+    policy = config_ui.policy
+    config_ui.ConfigHandler.mode = 'project'
+    config_ui.ConfigHandler.project_root = project
+    config_ui.ConfigHandler.target_path = project / '.claude' / 'remy-config.json'
+    base = policy.normalized(tmp_path)
+    rows = []
+    for i in range(16):
+        path = str(Path(base) / str(i))
+        while len(path) < 3880:
+            path = str(Path(path) / ('x' * min(200, 3880-len(path))))
+        rows.append({'path':path,'access':'read'})
+    policy._write(policy._store(project), {'version':2,'project':policy.normalized(project),
+                                            'directories':rows,'disabled':[]})
+    route = '/api/permissions/directories'
+    with _server() as port:
+        _, data, _ = _request(port,'POST',route,{})
+        payload = {'revision':data['revision'],'access':'remove','path':rows[0]['path']}
+        assert len(json.dumps(payload)) < 5000
+        assert len(json.dumps(dict(payload,before=rows))) > config_ui.MAX_REQUEST_BYTES
+        status, result, _ = _request(port,'POST',route,payload)
+        assert status == 200 and result['directories'] == rows[1:]
+        assert _request(port,'POST',route,payload)[0] == 409
+
+
+def test_shutdown_is_refused_while_busy(ui_home):
+    with _server() as port:
+        config_ui.ConfigHandler._begin_request()
+        try:
+            assert _request(port, 'POST', '/api/shutdown', {})[0] == 409
+        finally:
+            config_ui.ConfigHandler._end_request()

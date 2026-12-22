@@ -7,8 +7,8 @@
 
 use std::path::Path;
 
-use md5::{Digest, Md5};
 use rusqlite::{Connection, OpenFlags};
+use scanner_core::hashes;
 
 use super::config::McpConfig;
 
@@ -136,6 +136,10 @@ pub fn init_freshness(cfg: &McpConfig) -> String {
         }
     }
 
+    sample_warning(&db)
+}
+
+fn sample_warning(db: &Connection) -> String {
     let mut stmt = match db.prepare("SELECT path, struct_hash FROM files") {
         Ok(stmt) => stmt,
         Err(_) => return String::new(),
@@ -155,22 +159,12 @@ pub fn init_freshness(cfg: &McpConfig) -> String {
     let sample = sample_files(&all_files, sample_size);
     let mut mismatches = 0usize;
     for (path, stored_hash) in &sample {
-        let file_path = Path::new(path);
-        if !file_path.exists() {
-            mismatches += 1;
-            continue;
-        }
-        match std::fs::read(file_path)
+        let current_hash = std::fs::read(path)
             .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-        {
-            Some(content) => {
-                let digest = Md5::digest(content.as_bytes());
-                if format!("{digest:x}") != *stored_hash {
-                    mismatches += 1;
-                }
-            }
-            None => mismatches += 1,
+            .and_then(|bytes| hashes::decode_source(&bytes).ok())
+            .map(|source| hashes::struct_hash(&source));
+        if current_hash.as_ref() != Some(stored_hash) {
+            mismatches += 1;
         }
     }
 
@@ -185,5 +179,51 @@ pub fn init_freshness(cfg: &McpConfig) -> String {
         )
     } else {
         String::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn indexed_file(path: &Path) -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute("CREATE TABLE files(path TEXT, struct_hash TEXT)", [])
+            .unwrap();
+        let hash = scanner_core::hashes::struct_hash("a\nb\nc\n");
+        db.execute(
+            "INSERT INTO files VALUES (?, ?)",
+            [path.to_str().unwrap(), &hash],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn sampling_accepts_equivalent_line_endings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.py");
+        let db = indexed_file(&path);
+        for source in ["a\nb\nc\n", "a\r\nb\r\nc\r\n", "a\rb\rc\r", "a\r\nb\rc\n"] {
+            fs::write(&path, source).unwrap();
+            assert_eq!(sample_warning(&db), "", "source: {source:?}");
+        }
+    }
+
+    #[test]
+    fn sampling_warns_on_content_changes_and_unreadable_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.py");
+        let db = indexed_file(&path);
+        let warning =
+            "[Warning: index may be stale — 1/1 sampled files differ. Run /remy-index to rebuild.]";
+        assert_eq!(sample_warning(&db), warning);
+        for source in ["a\r\nx\r\nc\r\n", "a\nb\nc", "\u{feff}a\nb\nc\n"] {
+            fs::write(&path, source).unwrap();
+            assert_eq!(sample_warning(&db), warning, "source: {source:?}");
+        }
+        fs::write(&path, [0xff]).unwrap();
+        assert_eq!(sample_warning(&db), warning);
     }
 }

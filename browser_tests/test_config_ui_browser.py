@@ -51,6 +51,10 @@ class _UpstreamHandler(BaseHTTPRequestHandler):
 def app_servers(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
+    monkeypatch.delenv('REMY_CC_HOME', raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home if cls else home))
     monkeypatch.setattr(config_ui.Path, "home", classmethod(lambda cls: home if cls else home))
     for key in remy_config.FIELD_SPECS:
@@ -306,9 +310,9 @@ def test_reduced_motion_disables_decorative_transforms(page: Page, app_servers):
     assert shimmer == ["none", "0"]
 
     page.locator('#group-nav button[data-group="system"]').click()
-    select = page.locator('.param[data-key="REMY_PERMISSION_GATE"] .sel-btn')
+    select = page.locator('.param[data-key="REMY_LANG"] .sel-btn')
     select.click()
-    assert page.locator('.param[data-key="REMY_PERMISSION_GATE"] .sel-list').evaluate(
+    assert page.locator('.param[data-key="REMY_LANG"] .sel-list').evaluate(
         "el => getComputedStyle(el).transform"
     ) == "none"
 
@@ -405,25 +409,13 @@ def test_desktop_shell_geometry_is_stable_at_page_bottom(page: Page, app_servers
     assert bottom["mainLeft"] >= bottom["navRight"]
 
 
-def test_magnetic_buttons_use_limited_travel(page: Page, app_servers):
-    page.set_viewport_size({"width": 1280, "height": 800})
+def test_reset_actions_are_separate_from_save(page: Page, app_servers):
     page.goto(app_servers["app_url"])
-    for selector in ("#lang-btn", "#exit-btn", "#clear-all-btn"):
-        button = page.locator(selector)
-        box = button.bounding_box()
-        assert box is not None
-        page.mouse.move(box["x"] + box["width"] - 1, box["y"] + box["height"] / 2)
-        page.wait_for_function(
-            "selector => getComputedStyle(document.querySelector(selector)).getPropertyValue('--mx') !== ''",
-            arg=selector,
-        )
-        travel = float(button.evaluate("el => getComputedStyle(el).getPropertyValue('--mx').replace('px', '')"))
-        assert 0 < travel <= 1.5
-        page.mouse.move(0, 400)
-        page.wait_for_function(
-            "selector => getComputedStyle(document.querySelector(selector)).getPropertyValue('--mx') === '0px'",
-            arg=selector,
-        )
+    assert not page.locator("#clear-all-btn").is_visible()
+    page.locator("#reset-label").click()
+    assert page.locator("#clear-all-btn").is_visible()
+    page.locator("#search-input").click()
+    assert not page.locator("#reset-btn").is_visible()
 
 
 def test_rendered_controls_have_labels_and_text_contrast(page: Page, app_servers):
@@ -461,12 +453,12 @@ def test_custom_select_layers_above_next_field(page: Page, app_servers):
     page.goto(app_servers["app_url"])
     page.locator('#group-nav button[data-group="system"]').click()
 
-    field = page.locator('.param[data-key="REMY_PERMISSION_GATE"]')
+    field = page.locator('.param[data-key="REMY_LANG"]')
     button = field.locator(".sel-btn")
     button.click()
     page.wait_for_timeout(250)
     listbox = field.locator(".sel-list")
-    next_field = page.locator('.param[data-key="REMY_PERMISSION_GATE"] + .param')
+    next_field = page.locator('.param[data-key="REMY_LANG"] + .param')
     list_box = listbox.bounding_box()
     next_box = next_field.bounding_box()
     assert list_box is not None and next_box is not None
@@ -485,7 +477,7 @@ def test_custom_select_layers_above_next_field(page: Page, app_servers):
     assert button.get_attribute("aria-expanded") == "true"
     button.press("Escape")
     assert button.get_attribute("aria-expanded") == "false"
-    assert page.evaluate("document.activeElement === document.querySelector('.param[data-key=\"REMY_PERMISSION_GATE\"] .sel-btn')")
+    assert page.evaluate("document.activeElement === document.querySelector('.param[data-key=\"REMY_LANG\"] .sel-btn')")
 
 
 def test_mobile_viewport_uses_drawer(page: Page, app_servers):
@@ -528,6 +520,7 @@ def test_narrow_viewport_has_no_horizontal_scroll(page: Page, app_servers):
 
 def test_modal_focus_is_trapped_and_restored(page: Page, app_servers):
     page.goto(app_servers["app_url"])
+    page.locator("#reset-label").click()
     clear_button = page.locator("#clear-all-btn")
     clear_button.focus()
     clear_button.click()
@@ -546,7 +539,7 @@ def test_modal_focus_is_trapped_and_restored(page: Page, app_servers):
     first.press("Escape")
     assert overlay.get_attribute("aria-hidden") == "true"
     assert overlay.evaluate("el => getComputedStyle(el).visibility") == "hidden"
-    assert clear_button.evaluate("el => el === document.activeElement")
+    assert page.locator("#reset-label").evaluate("el => el === document.activeElement")
 
 
 def test_validation_error_uses_assertive_alert(page: Page, app_servers):
@@ -614,3 +607,182 @@ def test_hidden_modified_field_is_still_saved(page: Page, app_servers):
         app_servers["home"] / ".claude" / "remy-config.json"
     )["values"]
     assert values["REMY_LANG"] == "zh-CN"
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_project_permission_inheritance_preview_and_save(page: Page, app_servers, width):
+    project = app_servers["home"] / "example"
+    target = project / ".claude" / "remy-config.json"
+    key = "REMY_PERMISSION_GATE"
+    remy_config.save_config(target, {key: "false"}, project=True)
+    config_ui.ConfigHandler.mode = "project"
+    config_ui.ConfigHandler.project_root = project
+    config_ui.ConfigHandler.target_path = target
+    page.set_viewport_size({"width": width, "height": 844})
+    page.emulate_media(color_scheme="dark" if width == 390 else "light", reduced_motion="reduce")
+    page.goto(app_servers["app_url"])
+    if width == 390:
+        page.locator("#drawer-btn").click()
+    page.locator('#group-nav [data-group="permissions"]').click()
+    page.locator("#bool-REMY_PERMISSION_GATE-inherit").click()
+    assert page.locator("#p-REMY_PERMISSION_GATE").input_value() == "true"
+    assert page.locator("#bool-REMY_PERMISSION_GATE-inherit").get_attribute("aria-pressed") == "true"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert remy_config.load_config(project).get(key) is False
+    page.locator("#save-btn").click()
+    page.locator("#modal-btns button").last.click()
+    page.locator("#status.success").wait_for()
+    assert remy_config.load_config(project).get(key) is True
+    assert key not in remy_config.read_document(target, project=True)["values"]
+    page.locator("#policy-path").fill("../outside.txt")
+    page.locator(".policy-form select").select_option("Edit")
+    page.locator("#policy-path").press("Enter")
+    page.locator(".policy-result").filter(has_text="Remy asks for confirmation").wait_for(timeout=4000)
+
+
+def test_read_directory_is_confirmed_and_draft_survives(page: Page, app_servers):
+    project = app_servers["home"] / "example"
+    shared = app_servers["home"] / "shared"
+    project.mkdir()
+    shared.mkdir()
+    config_ui.ConfigHandler.mode = "project"
+    config_ui.ConfigHandler.project_root = project
+    config_ui.ConfigHandler.target_path = project / ".claude" / "remy-config.json"
+    page.goto(app_servers["app_url"])
+    page.locator('#group-nav [data-group="permissions"]').click()
+    assert not page.locator(".access-details").evaluate("el => el.open")
+    assert page.locator('[data-key="REMY_PERMISSION_PLANS"]').count() == 0
+    assert page.locator(".access-row").count() == 4
+    page.locator(".access-details summary").click()
+    page.locator("#bool-REMY_PERMISSION_ARTIFACTS-false").click()
+    assert page.locator(".access-details").evaluate("el => el.open")
+    page.locator("#policy-directory").fill(str(shared))
+    page.get_by_role("button", name="Add directory", exact=True).click()
+    assert not config_ui.policy.read_grants(project)
+    page.locator("#modal-btns button").last.click()
+    page.locator(".policy-path").wait_for(timeout=5000)
+    assert page.locator("#save-btn").is_enabled()
+    assert len(config_ui.policy.read_grants(project)) == 1
+    page.locator(".policy-path button").click()
+    page.locator("#modal-btns button").last.click()
+    page.locator(".policy-path").wait_for(state="detached", timeout=5000)
+    assert not config_ui.policy.read_grants(project)
+
+
+def test_access_overview_and_saved_rules_only(page: Page, app_servers):
+    page.goto(app_servers["app_url"])
+    page.locator('#group-nav [data-group="permissions"]').click()
+    assert "remy-cc config --path ." in page.locator(".access-hint").inner_text()
+    assert page.locator("#policy-directory").count() == 0
+    assert page.locator(".access-preferences [role=switch]:visible").count() == 1
+    project = app_servers['home'] / 'example'
+    project.mkdir()
+    config_ui.ConfigHandler.mode = 'project'
+    config_ui.ConfigHandler.project_root = project
+    config_ui.ConfigHandler.target_path = project / '.claude' / 'remy-config.json'
+    page.reload()
+    page.locator('#group-nav [data-group="permissions"]').click()
+    page.get_by_role('button', name='Read source', exact=True).click()
+    page.locator('.access-check .policy-result').filter(has_text='Claude Code decides').wait_for(timeout=4000)
+    page.get_by_role('button', name='Edit outside project', exact=True).click()
+    page.locator('.access-check .policy-result').filter(has_text='Remy asks').wait_for(timeout=4000)
+    page.locator('#bool-REMY_PERMISSION_GATE-false').click()
+    assert page.locator('#policy-path').input_value() == '../example.txt'
+    assert 'Paused' in page.locator('.access-details summary').inner_text()
+    page.get_by_role('button', name='Update project tree', exact=True).click()
+    page.locator('.access-check .policy-result').filter(has_text='Remy can approve').wait_for(timeout=4000)
+    page.locator('#policy-path').fill('plans/design.md')
+    page.locator('#policy-path').press('Enter')
+    page.locator('.access-check .policy-result').filter(has_text='Claude Code decides').wait_for(timeout=4000)
+    assert not (project/'plans').exists()
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_shared_directory_flow(page: Page, app_servers, width):
+    project, docs, extra = (app_servers['home'] / name for name in ('alpha', 'shared docs', 'local'))
+    for folder in (project, docs, extra):
+        folder.mkdir()
+    policy = config_ui.policy
+    policy.change_grant(project, policy.grant_view(project)["revision"], str(extra), 'read')
+    page.set_viewport_size({'width':width, 'height':844})
+    page.emulate_media(color_scheme='dark' if width == 390 else 'light', reduced_motion='reduce')
+
+    def visit():
+        page.goto(app_servers['app_url'])
+        if width == 390:
+            page.locator('#drawer-btn').click()
+        page.locator('#group-nav [data-group="permissions"]').click()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+    visit()
+    page.locator('#shared-directory').fill(str(docs), timeout=4000)
+    page.get_by_role('button', name='Add shared folder').click()
+    assert 'future project' in page.locator('#modal-msg').inner_text()
+    page.locator('#modal-btns button').first.click()
+    assert not policy.shared_view()['directories']
+    page.get_by_role('button', name='Add shared folder').click()
+    page.locator('#modal-btns button').last.click()
+    page.locator('.directory-shared .policy-path').wait_for(timeout=4000)
+    page.locator('.directory-project summary').click()
+    page.locator('.directory-project .policy-path button').click()
+    page.locator('#modal-btns button').last.click()
+    page.locator('.directory-project').wait_for(state='detached', timeout=4000)
+    assert not policy.read_grants(project)
+    config_ui.ConfigHandler.mode = 'project'
+    config_ui.ConfigHandler.project_root = project
+    config_ui.ConfigHandler.target_path = project / '.claude' / 'remy-config.json'
+    visit()
+    assert not page.locator('#shared-directory').count()
+    assert not page.locator('.directory-projects').count()
+    for proposed in (True, False):
+        page.locator('.directory-shared .policy-path button').click(timeout=4000)
+        page.locator('#modal-btns button').last.click()
+        page.locator('.directory-shared .directory-source').filter(has_text='Paused' if proposed else 'Inherited').wait_for(timeout=4000)
+        assert policy.shared_view(project)['directories'][0]['disabled'] is proposed
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+def test_two_tabs_save_conflict_preserves_project_permission(page: Page, app_servers):
+    project = app_servers['home'] / 'two-tabs'
+    project.mkdir()
+    config_ui.ConfigHandler.mode = 'project'
+    config_ui.ConfigHandler.project_root = project
+    config_ui.ConfigHandler.target_path = project / '.claude' / 'remy-config.json'
+    other = page.context.new_page()
+    try:
+        for tab in (page, other):
+            tab.set_default_timeout(5000)
+            tab.goto(app_servers['app_url'])
+            tab.locator('#p-REMY_LLM_MODEL').wait_for()
+        page.locator('#group-nav [data-group="permissions"]').click()
+        page.locator('#bool-REMY_PERMISSION_GATE-false').click()
+        page.locator('#save-btn').click()
+        page.locator('#modal-btns button').last.click()
+        page.locator('#status.success').wait_for()
+        other.locator('#group-nav [data-group="system"]').click()
+        other.locator('#bool-REMY_DAEMON_AUTOSTART-false').click()
+        other.locator('#save-btn').click()
+        other.locator('#status.error').filter(has_text='changed elsewhere').wait_for()
+        assert remy_config.load_config(project).get('REMY_PERMISSION_GATE') is False
+        assert other.locator('#save-btn').is_enabled()
+    finally:
+        other.close()
+
+
+def test_directory_write_blocks_navigation(page: Page, app_servers):
+    shared = app_servers['home'] / 'library'
+    shared.mkdir()
+    page.set_default_timeout(5000)
+    page.goto(app_servers['app_url'])
+    page.locator('#group-nav [data-group="permissions"]').click()
+    page.locator('#shared-directory').fill(str(shared))
+    page.get_by_role('button', name='Add shared folder').click()
+    held = []
+    page.route('**/api/permissions/shared', lambda route: held.append(route))
+    page.locator('#modal-btns button').last.click()
+    page.wait_for_function('document.getElementById("exit-btn").disabled')
+    assert page.locator('#lang-btn').is_disabled()
+    assert page.locator('#group-nav [data-group="system"]').is_disabled()
+    assert len(held) == 1
+    held[0].continue_()
+    page.locator('.directory-shared .policy-path').wait_for()
+    assert page.locator('#exit-btn').is_enabled()

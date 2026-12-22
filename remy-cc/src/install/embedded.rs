@@ -108,6 +108,7 @@ mod tests {
             "rules/reasoning-and-decisions.md",
             "remy-src/cli.py",
             "remy-src/remy_config.py",
+            "remy-src/permission_policy.py",
             SKILL_DESCRIPTIONS_ENTRY,
         ] {
             assert!(names.contains(marker), "missing: {marker}");
@@ -196,6 +197,7 @@ mod tests {
             "remy-assets/logo.svg",
             "remy-src/patch_descriptions.py",
             "remy-src/remy_config.py",
+            "remy-src/permission_policy.py",
         ] {
             assert!(
                 repo_root.join(file).is_file(),

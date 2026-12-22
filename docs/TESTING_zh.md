@@ -10,11 +10,24 @@ python -B -m pytest Remy-CC/tests/test_prompt_contracts.py Remy-CC/tests/test_pl
 
 成对案例的离线测试只检查输入和评分结构，不执行模型或自动判断回答语义。隔离安装探针在新临时 HOME 检查实际技能/模板字节、语言描述替换、manifest 和用户文件保留，不覆盖开发者真实安装。被撤出的原型文件不得残留在嵌入档案中。程序测试、安装验证与模型行为结论须分别报告。
 
+## 2.4.1 发布前验证
+
+从工作区根运行，下列命令中的占位符需替换为可信二进制的实际路径：
+
+```text
+python -I -B Remy-CC/tests/release_install_probe.py --binary <2.4.1>
+python -I -B Remy-CC/tests/release_install_probe.py --binary <2.4.1> --upgrade-from <2.4.0> --managed-ui
+```
+
+升级基线必须是 2.3.2 或更新且严格低于候选版本的稳定版。同版本演练属于重装。默认探针不启动 daemon；`--managed-ui` 额外在临时的自定义根启动和停止独立 daemon，经 CLI 访问回环配置服务，检查全局语言同步、项目路径往返、公共授权停用及恢复和部署后的只读钩子。它不下载远程发布，不使用真实配置或会话。
+
+配置写请求必须携带 GET 返回的 `revision`，持锁检查失败返回 409。项目明确用 `inherit_keys` 恢复继承，不接收旧页面的整体 `overrides`。普通重置保留权限选项。目录写入也核对修订值，不需要携带完整旧列表。`test_config_ui.py` 和浏览器测试覆盖双窗口保存、主目录重合、长列表撤销和授权写入期间退出。安装测试覆盖旧语言换行、用户改动保护、安装后配置失败（退出码 3）、修复与 MCP 核对，以及普通卸载和清除状态的区别。
+
 ## 会话导航侧栏（2.4.0 可选组件）
 
 从工作区根运行 `claude plugin validate Remy-CC/mods/session-sidebar`、`claude plugin test Remy-CC/mods/session-sidebar`；开发宿主须支持插件测试。运行 `python -I -B Remy-CC/mods/session-sidebar/inventory_test.py` 只使用合成会话。宿主测试检查返回的组件树和回调，不等于真实终端绘制。
 
-构建后执行 `python -I Remy-CC/tests/release_install_probe.py --binary <发行二进制>`；可附加 `--upgrade-from <可信的2.3.2二进制>` 演练升级。探针使用新建的临时主目录，检查默认不注册、运行文件清单与哈希、部署后的配置界面适配器调用已安装 CLI、重复启用、切换语言、重装保留、关闭、安装时启用和卸载。Rust 测试另查个人版冲突、Python 缺失及文件变动。v4 清单的可选 `settings_claim.sidebar` 仅认领一个注册路径，并绑定到对应的 Claude 配置文件；旧清单缺此字段时不认领。更新已启用的组件文件前先临时移除加载路径，避免新会话读到更新了一半的文件。如果更新中断，用 `--with-session-sidebar` 重装恢复。启用先写归属再注册，关闭先撤注册再释放归属。切换中断后先查 `sidebar status` 和 `verify`，按意图明确启用或关闭；不使用真实用户会话做测试。
+构建后执行 `python -I Remy-CC/tests/release_install_probe.py --binary <发行二进制>`；可附加 `--upgrade-from <可信的旧版二进制>` 从 v2.3.2 或更新版本演练升级。两个二进制的内容必须不同。探针从安装目录之外运行候选安装器，确认本地修改过的受管钩子会被指出，旧安装文件内容保持不变，然后恢复合成修改并重试。此项不验证 GitHub 下载或后台服务重启。探针使用新建的临时主目录，检查默认不注册、运行文件清单与哈希、部署后的配置界面适配器调用已安装 CLI、重复启用、切换语言、重装保留、关闭、安装时启用和卸载。Rust 测试另查个人版冲突、Python 缺失及文件变动。v4 清单的可选 `settings_claim.sidebar` 仅认领一个注册路径，并绑定到对应的 Claude 配置文件；旧清单缺此字段时不认领。更新已启用的组件文件前先临时移除加载路径，避免新会话读到更新了一半的文件。如果更新中断，用 `--with-session-sidebar` 重装恢复。启用先写归属再注册，关闭先撤注册再释放归属。切换中断后先查 `sidebar status` 和 `verify`，按意图明确启用或关闭；不使用真实用户会话做测试。
 
 ## 环境
 
@@ -345,16 +358,15 @@ UI-A验证基线为604项测试通过，Pyright没有错误或警告。本地Edg
 
 UI-B2-A重构配置信息结构。注册表为每个字段声明双语短名称、可选成对单位、
 `advanced`标记和四值`restart_scope`（`immediate` / `next_index` /
-`next_session` / `next_mcp_launch`）。7个显示组为
-`llm_api / index_generation / injection / mcp / summary / timeline / system`，
-字段计数7/12/13/6/12/2/6（共58项，配置键与schema 1.0.0不变）。页面分离
+`next_session` / `next_mcp_launch`）。当前 8 组为
+`llm_api / index_generation / injection / mcp / summary / timeline / permissions / system`，
+字段数为 8/12/8/9/13/2/3/9（共64项，schema 1.0.0）。页面分离
 `#remy-host`宿主区（标题、模式、语言、退出）与`#config-page`配置区（搜索、
-分组导航、字段、页内sticky操作区）。桌面使用分组侧栏，900px以下改为顶部原生
-select。常用字段仅7项，其余按组折叠为高级设置；已修改或待恢复字段固定显示。
+分组导航、字段、页内sticky操作区）。桌面使用分组侧栏，窄屏使用抽屉导航。常用字段 9 项，其余按组折叠为高级设置；已修改或待恢复字段固定显示。
 搜索在本地对键名、双语标签、双语说明和双语组名执行规范化Unicode小写子串匹配，
 保持注册表顺序，匹配组锁定展开，Escape或清除后焦点返回搜索框。全局单字段恢复
 使用新的严格`/api/save` `remove_keys`契约：重复、未知、密钥、项目模式或与重置
-混合的请求返回HTTP 400且文件字节不变。项目恢复继续使用overrides差集路径。
+混合的请求返回HTTP 400且文件字节不变。项目恢复使用显式 `inherit_keys` 和版本检查。
 B1连接测试移至LLM服务组级控件，请求、安全和生命周期契约不变。
 
 B2-A验证基线为全量648项测试通过（新增6项：`test_remy_config.py`的注册表元数据
@@ -437,12 +449,12 @@ general-purpose ask；Write/Edit/NotebookEdit 继续接受任务包检查。绝�
 Notebook 目标和文件名不重定向到其他文件。
 
 任务包兼容语义保持：标记或文件缺失及 I/O 失败通过检查；结构错误、缺引用、
-suspected/stale 证据拒绝。通过检查不等于批准；temp_task 整改豁免不独立授权写入。
+suspected/stale 证据拒绝。通过检查不等于批准；temp_task 内 JSON 与 .active_packet 的整改豁免不独立授权写入。
 Shell 不进入任务包验证，也不由此钩子批准。一个受阻引用影响整改目录外的写操作，
 这不是逐目标文件的范围白名单。
 
 这些测试验证脚本行为，不证明实际 Claude Code 权限流程、长上下文遵循或外部效果
-去重。模板整工具 allow 规则未变。
+去重。新装不注入整工具 allow；升级保留已有选择，不补回用户撤销项。
 
 ### 提示契约与行为案例
 
@@ -455,7 +467,9 @@ Shell 不进入任务包验证，也不由此钩子批准。一个受阻引用�
 
 共享标记迁移还检查已有依据／当前查证方式的按需属性、plan 的非数值路由与遗留阻塞、debug/CI 诊断、未改变的 packet 字段，以及提醒中使用四种符号但不要求逐句标注的约束。`tests/test_insight_contract.py` 使用 JSON Schema 验证新 finding，覆盖新旧输入、五种 Jinja 章节和默认回退，并在临时目录用合成数据执行 CLI。旧评分不提高证据状态，对抗投票与证据状态分开。该测试不修复或验证 insight 既有投票门槛与代理预算调度。
 
-`tests/test_permission_gate.py` 还覆盖用户与工作区计划目录中的 Markdown 修改规则、相邻路径、非 Markdown 文件、其他工具、路径穿越与符号链接越界，以及 PermissionRequest 返回值；不因此允许其他源代码或 shell 操作。
+`tests/test_permission_gate.py` 还覆盖工作区及用户计划目录均不自动批准 Markdown 写入、旧预览开关不能恢复批准、相邻路径、非 Markdown 文件、其他工具、路径穿越与符号链接越界，以及 PermissionRequest 返回值；不因此允许其他源代码或 shell 操作。浏览器测试覆盖按操作显示的确认来源、默认折叠的批准类别、三个路径示例、未保存修改与实际生效设置的区分。
+
+`tests/test_shared_permissions.py` 与配置服务测试使用临时主目录，验证公共目录初始为空、项目间隔离、停用与恢复、撤销、旧版本登记、链接变化、过期列表拒绝和请求来源校验。浏览器测试在 390 与 1280 像素宽度验证添加前确认、全局撤销与项目停用，不读取实际会话。
 
 不加载无关索引 conftest 的定向检查：
 
@@ -806,7 +820,7 @@ pending-deletes v1 互操作（`pending`）、安装锁（`lock`）、规范化 
 
 ### 隔离的 release 二进制安装检查
 
-`tests/release_install_probe.py --binary <候选文件>` 检查真实二进制，不只调用 Rust 安装函数。它创建新的临时 home，重定向 HOME/USERPROFILE/CLAUDE_CONFIG_DIR/REMY_CC_HOME，从独立工作目录仅调用 `install --non-interactive --lang en`、`verify` 和 `--version`。检查部署二进制与规则字节、manifest 哈希、合成用户 settings/rules/MCP 内容保留，以及重复安装的内容幂等性。非交互安装不注册 PATH；检查不启动 Claude 或 daemon。Test CI 对 Linux musl 和 Windows release 构建执行该脚本。这些目录设置隔离已知安装路径，不是约束任意可执行程序行为的操作系统沙箱。
+`tests/release_install_probe.py --binary <候选文件>` 检查真实二进制，不只调用 Rust 安装函数。它创建新的临时 home，重定向 HOME/USERPROFILE/CLAUDE_CONFIG_DIR/REMY_CC_HOME，从独立工作目录验证安装、版本、部署后的钩子、权限、侧栏和卸载。检查部署二进制与规则字节、manifest 哈希、合成用户 settings/rules/MCP 内容保留，以及重复安装的内容幂等性。非交互安装不注册 PATH；检查不启动 Claude 或 daemon。Test CI 对 Linux musl 和 Windows release 构建执行该脚本。这些目录设置隔离已知安装路径，不是约束任意可执行程序行为的操作系统沙箱。
 
 ### 安装冲突处理（2026-09-04 批次）
 

@@ -22,6 +22,10 @@ spec.loader.exec_module(guard)
 def isolated_remy_user_config(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
+    monkeypatch.delenv('REMY_CC_HOME', raising=False)
     monkeypatch.setattr(guard.remy_config.Path, "home", classmethod(lambda _cls: home))
     monkeypatch.setenv("REMY_LANG", "en")
     with guard.remy_config._CACHE_LOCK:
@@ -44,6 +48,7 @@ def _write_packet(cwd, evidence, changes, marker="p.json", packet_name: Optional
 
 def _run_hook(payload, home):
     env = {key: value for key, value in os.environ.items() if not key.startswith("REMY_")}
+    env.pop("CLAUDE_PROJECT_DIR", None)
     env.update(REMY_LANG="en", HOME=str(home), USERPROFILE=str(home), PYTHONDONTWRITEBYTECODE="1")
     return subprocess.run([sys.executable, str(MODULE_PATH)], input=json.dumps(payload),
                           capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
@@ -262,3 +267,21 @@ def test_language_follows_event_project_from_subdirectory(tmp_path, monkeypatch)
     nested.mkdir()
     monkeypatch.delenv("REMY_LANG", raising=False)
     assert "计划" in guard._msg("plan_agent_lang", str(nested))
+
+
+def test_bound_project_check_does_not_follow_working_directory(tmp_path, monkeypatch):
+    root,other = tmp_path/'app',tmp_path/'neighbor'
+    root.mkdir()
+    other.mkdir()
+    monkeypatch.setenv('CLAUDE_PROJECT_DIR',str(root))
+    data={'tool_name':'Edit','cwd':str(other),'tool_input':{'file_path':'a.py'}}
+    env=dict(os.environ, HOME=str(tmp_path/'home'),USERPROFILE=str(tmp_path/'home'))
+    def decision():
+        proc=subprocess.run([sys.executable,str(MODULE_PATH)],input=json.dumps(data),capture_output=True,
+                            env=env,text=True,encoding='utf-8',timeout=15,check=True)
+        return _decision(proc)
+    assert decision()=='ask'
+    _write_packet(root,[{'id':'one','status':'stale'}],[{'evidence_refs':['one']}])
+    assert decision()=='deny'
+    data['tool_input']['file_path']=str(root/'.claude'/'temp_task'/'script.py')
+    assert decision()=='deny'
