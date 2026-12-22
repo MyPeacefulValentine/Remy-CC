@@ -61,4 +61,4 @@ def report():
 1. **没有工具：** 执行 `remy-cc verify`，确认 `remy-index` 注册指向已安装程序，参数为 `mcp`。在「MCP查询」检查 `REMY_MCP_SERVER_ENABLED`，修改后重启会话。
 2. **没有数据库或结果为空：** 检查项目根、`REMY_LOGIC_INDEX_DB_PATH` 和 `.claude/logic_index_config` 的排除项。默认模板排除了测试目录，查询测试调用者时尤其要留意。
 3. **改完代码仍见旧结果：** 用 `remy-cc status --json` 看扫描作业，必要时重新扫描并读源码。MCP 的新鲜度警告只在进程启动时计算，可能在重扫后仍显示；反过来，没有警告也不能证明索引与当前文件一致。
-4. **刚扫描就提示 `sampled files differ`：** 当服务无法比较 Git 提交而改用抽样时，CRLF 换行可能触发误报。先核对源码、路径和扫描结果，见[抽样差异说明](../docs/MCP_DEVELOPMENT_zh.md#换行与抽样)。不要仅凭此提示删除数据库或批量转换源文件。
+4. **刚扫描就提示 `sampled files differ`：** 检查项目根目录，以及已索引文件是否有内容变化、缺失或不可读。自 2.4.1 起，[抽样与扫描使用相同的换行规则](../docs/MCP_DEVELOPMENT_zh.md#换行与抽样)。升级后请重启 Claude Code 以替换旧 MCP 进程。无需仅因 CRLF 而转换文件或重建索引。

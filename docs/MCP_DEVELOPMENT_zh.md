@@ -110,7 +110,7 @@ symbols matching 'parse_file' (1 results)
 
 ### 换行与抽样
 
-无法比较提交时，启动探测会抽取文件与 `files.struct_hash` 比较。[扫描器](../remy-cc/scanner-core/src/hashes.rs)先统一换行再计算摘要，[MCP 抽样](../remy-cc/src/mcp/freshness.rs)直接计算 UTF-8 内容的摘要。未修改的 CRLF 文件也可能被计为不匹配。在 Windows 上使用不含 Git 元数据的三个示例文件时，CRLF 版本刚扫描完就出现 `1/1` 警告，LF 版本没有；两次返回的调用者和导入者集合一致。此现象针对抽样路径，不涉及 Git 提交比较。
+无法比较提交时，[MCP 启动抽样](../remy-cc/src/mcp/freshness.rs)复用扫描器的 [decode_source 和 struct_hash](../remy-cc/scanner-core/src/hashes.rs)，将每个样本与 `files.struct_hash` 比较。严格按 UTF-8 解码，保留字节序标记（BOM），将 CRLF 和单独的 CR 统一为 LF，混合换行也按此处理。仅换行风格不同不计为不匹配；增删文件末尾的换行仍是内容变化。文件缺失、读取失败或 UTF-8 无效均计为不匹配。该规则不改变 Git 状态检查。
 
 ## MCP Minimal 模式
 

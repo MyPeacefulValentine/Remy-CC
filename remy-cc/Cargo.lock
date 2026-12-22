@@ -1135,7 +1135,6 @@ version = "2.4.1"
 dependencies = [
  "clap",
  "flate2",
- "md-5",
  "reqwest",
  "rmcp",
  "rusqlite",

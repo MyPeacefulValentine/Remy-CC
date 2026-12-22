@@ -112,7 +112,7 @@ The warning does NOT block tool usage — results are still returned, but may be
 
 ### Line endings and sampling
 
-When commit comparison is unavailable, the startup probe compares sampled files with `files.struct_hash`. The scanner [normalizes newlines before hashing](../remy-cc/scanner-core/src/hashes.rs); the [MCP probe](../remy-cc/src/mcp/freshness.rs) hashes UTF-8 content without that conversion. Unchanged CRLF files can therefore count as mismatches. In a three-file Windows sample outside Git, the CRLF version produced a `1/1` warning immediately after scanning; the LF version did not. Both returned the same caller and import sets. This observation is specific to sampling, not the Git comparison path.
+When commit comparison is unavailable, the [MCP startup probe](../remy-cc/src/mcp/freshness.rs) uses the scanner’s [decode_source and struct_hash](../remy-cc/scanner-core/src/hashes.rs) to compare each sample with `files.struct_hash`. Strict UTF-8 decoding preserves the BOM and normalizes CRLF and lone CR to LF, including mixed endings. A change in line-ending style alone does not count as a mismatch. Adding or removing a final newline still changes the content. Missing, unreadable or invalid UTF-8 samples count as mismatches. This rule does not affect Git status checks.
 
 ## MCP Minimal Mode
 
