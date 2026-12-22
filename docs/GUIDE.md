@@ -41,6 +41,28 @@ General resets preserve permission switches, directory grants and sidebar regist
 
 Fresh installs add only scoped suite rules, not whole-tool `allow` entries. Upgrades and reinstalls preserve native rules without restoring revoked grants or clearing broad grants made by earlier releases. Review native grants in the host. Modified managed code and missing managed hook registrations still block replacement.
 
+### Pause inheritance in one project
+
+Suppose several projects use `sdk`, but this project should not inherit the shared grant for `reference`:
+
+1. Open **Permissions** in `remy-cc config` and check the shared folders. Share only folders suitable for all projects. If just one project needs the material, give it a project-specific grant instead.
+2. Exit the user settings editor. At the project root, run `remy-cc config --path .`. Choose **Pause here** for `reference`, check the path and confirm. Directory actions save immediately, separately from the page's Save button.
+3. Check that `sdk` says **Inherited** and `reference` says **Paused**. If reads are still approved, check separate project grants and host rules. Choose **Resume** to restore inheritance.
+
+![The project inherits sdk but pauses reference. Absolute paths in this example are masked.](../remy-assets/shared_folders.png)
+
+## Configure index summaries
+
+Just need callers? Start with a [local structural scan](../skills/remy-index/README.md) without configuring a model. For symbol, file or cluster summaries, first decide what code may be sent to the service.
+
+1. Open **LLM Service** in `remy-cc config` and set the endpoint, model and key. Keys cannot be stored in project settings. Exit the editor, run `remy-cc config --path .` and check the effective endpoint. Review the project's scan exclusions separately.
+2. Under **Summary System**, expand advanced settings if needed to find the four fields below. This project inherits user defaults. To change a mode for this project only, enable its override, select `ask` and save.
+3. Run `/remy-index`. Symbol generation and initial file and cluster summaries have separate prompts. Set both modes to `ask` to request confirmation for both stages.
+
+![Inherited project settings: the default guards are 500 indexed files for initialization and 300 pending symbols for symbol summaries.](../remy-assets/summary_modes.png)
+
+The thresholds count **all indexed files** and **pending symbols**, not requests or cost. `never` skips the corresponding stage. Updating existing summaries and [MCP intent navigation](MCP_TOOLS.md#query_navigate) have separate request conditions. See the [index guide](../skills/remy-index/README.md).
+
 ## Session Sidebar (Preview, off by default)
 
 Since 2.4.0, Remy has bundled the [session navigation mod](../mods/session-sidebar/README.md) under `~/.remy-cc/mods/session-sidebar`. It is **not registered by default**. Use `remy-cc install --with-session-sidebar` on first install, or use the global `remy-cc config` switch or the following commands later:

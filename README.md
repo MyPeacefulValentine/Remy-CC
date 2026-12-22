@@ -50,11 +50,12 @@ For one project's reference material, use **Read in this project only**. To shar
 
 | Goal | Where to start |
 | --- | --- |
-| Find what calls a function | Open the [index](skills/remy-lookup/README.md) or ask Claude to use [MCP queries](remy-src/MCP_README.md). Read the relevant definitions before changing them. |
+| Explore the project | [Build an index](skills/remy-index/README.md), then use [`/remy-lookup`](skills/remy-lookup/README.md) to see the last saved overview. |
+| Find callers or importers | Ask Claude to use `query_callers` for functions or `query_dependencies` for files. [See a three-file example](remy-src/MCP_README.md). |
 | Plan and check a change | Save the [plan](skills/remy-plan/README.md), apply the [patch](skills/remy-patch/README.md), then [audit](skills/remy-audit/README.md) the change log against the plan and code. |
 | Resume in another session | Record a [milestone](skills/remy-milestone/README.md) with the decisions and remaining work. |
 
-**Model use:** [Index summaries](skills/remy-index/README.md) are optional. With a configured model service, summarization can send source content, and `query_navigate` can send the search intent and candidate index information. Review the endpoint in `remy-cc config` before enabling these features.
+**Model use:** [Index summaries](docs/GUIDE.md#configure-index-summaries) are optional. With a configured model service, summarization can send source content, and `query_navigate` can send the search intent and candidate index information. Review the endpoint in `remy-cc config` before enabling these features.
 
 [All skills and commands](docs/REFERENCE.md) · [Installation, sidebar and removal](docs/GUIDE.md) · [Development and CI](docs/TESTING.md) · [MIT license](LICENSE) · [Third-party fixture license](docs/REFERENCE.md#third-party-test-fixture)
 

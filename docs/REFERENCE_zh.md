@@ -23,9 +23,24 @@ rust 扫描器是唯一的生产 provider。daemon 启动时，状态库若无�
 
 设置页管理 Remy 参数、随包侧栏、公共及项目专属只读目录。宿主凭据与原生权限仍由 Claude Code 管理。
 
+## 模型服务参数
+
+在 `remy-cc config` 的「LLM服务」中编辑用户默认值。发送代码前核对项目实际使用的地址，保留 TLS 校验。确认模式见[摘要设置](GUIDE_zh.md#设置索引摘要)。
+
+| 变量 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `REMY_LLM_API_KEY` | — | API密钥；只允许用户配置或进程环境 |
+| `REMY_LLM_MODEL` | `deepseek-v4-flash` | 模型名称 |
+| `REMY_LLM_BASE_URL` | `https://api.deepseek.com/v1/chat/completions` | API端点 |
+| `REMY_LLM_MAX_WORKERS` | `8` | 并发线程数（范围：`1..64`） |
+| `REMY_LLM_RETRY_LIMIT` | `8` | 重试次数（范围：`0..32`；单次重试等待不超过60秒） |
+| `REMY_LLM_TIMEOUT` | `300` | 超时秒数（范围：`30..3600`） |
+| `REMY_LLM_MAX_TOKENS` | `32768` | 响应Token上限（范围：`1024..1048576`） |
+| `REMY_LLM_TLS_INSECURE` | `false` | 禁用LLM端点的TLS证书校验（不安全）；只允许用户配置或进程环境 |
+
 ## 工作流
 
-根据任务选择步骤。可先用 `/remy-index` 做本地结构扫描，生成模型摘要另需配置 API 密钥。要按计划核对实现，请保留 `/remy-plan` 的任务包与 `/remy-changelog` 的日志供 `/remy-audit` 使用。任务包本身不授予权限。
+根据任务选择步骤。只在本机建图可用 `remy-cc scan`。[索引技能](../skills/remy-index/README_zh.md)还可能向配置的模型服务发送源码。要按计划核对实现，请保留 `/remy-plan` 的任务包与 `/remy-changelog` 的日志供 `/remy-audit` 使用。任务包本身不授予权限。
 
 1. **`/remy-plan`** — 审查架构风险，消除歧义，五表审计含验证计划，输出任务包。（[文档](../skills/remy-plan/README_zh.md)）
 2. **`/remy-patch [任务包]`** — 带依赖追踪的代码修改。可选使用任务包作为变更约束。（[文档](../skills/remy-patch/README_zh.md)）
@@ -86,7 +101,7 @@ rust 扫描器是唯一的生产 provider。daemon 启动时，状态库若无�
 | `/remy-audit` | 验证计划、变更日志与实际代码之间的一致性 | [📖](../skills/remy-audit/README_zh.md) |
 | `/remy-milestone` | 生成历史报告并更新项目时间线 | [📖](../skills/remy-milestone/README_zh.md) |
 | `/remy-index` | 解析源代码，生成语义摘要和调用图数据 | [📖](../skills/remy-index/README_zh.md) |
-| `/remy-lookup` | 显示当前逻辑索引 | [📖](../skills/remy-lookup/README_zh.md) |
+| `/remy-lookup` | 查看已保存的索引概览，不重新扫描 | [📖](../skills/remy-lookup/README_zh.md) |
 | `/remy-tree` | 重新生成项目目录快照 | [📖](../skills/remy-tree/README_zh.md) |
 | `/remy-debug` | 仅诊断的调试技能 | [📖](../skills/remy-debug/README_zh.md) |
 | `/remy-reposcout` | 在沙盒临时目录中检查 GitHub 仓库 | [📖](../skills/remy-reposcout/README_zh.md) |
@@ -99,7 +114,7 @@ rust 扫描器是唯一的生产 provider。daemon 启动时，状态库若无�
 
 ## 运行架构
 
-`remy-cc scan` 在本机为 Python、C/C++、TypeScript 和 Rust 建立索引。正式扫描器编入 Rust 二进制；Python tree-sitter 包与 `struct_scan.py` 用于开发和对照测试，并非已安装扫描器的依赖。后台服务调度扫描任务并托管配置页，钩子与 MCP 服务器共享项目 SQLite 索引。`/remy-reposcout` 和 `/remy-ci` 的 GitHub Actions 模式需要 `gh`。环境激活遵循项目指令。
+`remy-cc scan` 在本机为 Python、C/C++、TypeScript 和 Rust 建立索引。正式扫描器编入 Rust 二进制；随包扫描器不依赖 Python tree-sitter 包。Python 摘要阶段仍使用语言解析器提取待处理片段，其中 Rust 片段需要 Python 的 Rust 语法包。`struct_scan.py` 仅作开发和对照工具。后台服务调度扫描任务并托管配置页，钩子与 MCP 服务器共享项目 SQLite 索引。`/remy-reposcout` 和 `/remy-ci` 的 GitHub Actions 模式需要 `gh`。环境激活遵循项目指令。
 
 `/remy-patch` 按任务包约束修改范围。工具前置检查只核对部分证据引用，不执行逐文件授权白名单。原生 Markdown 计划不会自动转换为任务包。
 
@@ -141,31 +156,11 @@ rust 扫描器是唯一的生产 provider。daemon 启动时，状态库若无�
 
 关系正文在作业协调之后从一个 SQLite 快照读取。IPC 新鲜度只描述本次请求观察到的相关文件，不代表 daemon 全部作业，也不与正文共享原子快照。初始 daemon 连接失败时仍尝试正文，连接后的错误保持诊断与无输出路径。输出只携带上下文：hook 不声明权限决策，宿主对该次读取保持自己的权限流程。enrich 只为落在请求 `cwd` 之内的目标产出输出。正文和新鲜度均为空时不输出。
 
-## MCP 服务器 [📖](../remy-src/MCP_README_zh.md)
+## MCP 查询
 
-`remy-index` MCP 服务器通过 Model Context Protocol 暴露 13 个查询 tool，使 Claude 可直接访问代码智能图：
+[查找调用者与导入者](../remy-src/MCP_README_zh.md) · [13 个工具的参数](MCP_TOOLS_zh.md) · [服务实现与新鲜度检查](MCP_DEVELOPMENT_zh.md)
 
-| Tool | 用途 |
-| :--- | :--- |
-| `query_symbol` | 按名称查找符号定义 — 位置、类型、签名、层 |
-| `query_symbol_summary` | 获取符号级摘要和文档字符串 |
-| `query_file_summary` | 获取文件级语义摘要（角色、关键符号、所属层） |
-| `query_callers` | BFS 上游调用者（支持 `include_ambiguous` 和 `static_only`） |
-| `query_callees` | BFS 下游被调用者 |
-| `query_impact` | 完整影响分析（等价于 `impact.py` CLI） |
-| `query_patterns` | 查询事件/回调注册关系 |
-| `query_search` | 结构化符号搜索，支持all/any/phrase匹配、语言/类型/路径过滤和编辑距离回退 |
-| `query_flow` | 通过双向 BFS 查找命名符号间的调用路径 |
-| `query_cluster_summary` | 单/全集群的语义摘要（short / full）与元数据 |
-| `query_cluster_files` | 列出指定 cluster 的成员文件（含 layer），可选附短摘要 |
-| `query_navigate` | 按自然语言意图跨 cluster → file → symbol 排序，含相关性评分 |
-| `query_dependencies` | 文件级导入/包含关系（up/down/both）——调用图不表达的纯导入依赖 |
-
-服务器在 **MCP 进程启动时计算共享索引新鲜度警告**：比较存储的 `source_commit` 与 git HEAD，提交相同时检查已跟踪脏文件数量，无法比较提交时使用 struct_hash 抽样。警告在进程生命周期内复用，不逐查询重算；以 `Error:` 开头的结果不附此前缀，原样返回。无警告不证明索引当前一致，启动后的源码修改也不会自动产生新警告。
-
-安装时自动注册到 `~/.claude.json`，Claude Code 会话启动时自动拉起。查询使用以读写标志打开的短生命周期 SQLite 连接并设置 WAL；普通事实、图和搜索查询不写入索引记录。`query_navigate` 命中可解析缓存时直接返回；缓存未命中且有候选和已配置 API key 时，可能把意图及候选索引信息发送给配置的模型服务。无 key 时使用启发式。可解析且非空的模型排名会尝试写入 `judge_cache`；写入失败不证明排名已保存。通过 `remy-cc config` 的“MCP 服务器”分组及共享模型服务配置设置参数。
-
-上下文注入系统固定渲染 **MCP Minimal 模式**，不检查 MCP 连接状态：文件/符号/集群统计、数据库 `meta.last_updated` 记录的索引时间（缺失时为 `Unknown`，不是视图生成时间），随后展示含 `label (name)` 定位信息、当前可用 short 摘要或本地化占位符的集群地图。地图之后是 `query_symbol` / `query_search` / `query_dependencies` 短入口，仅适用于已连接 MCP 的会话。详细查询指引与副作用边界由服务器 instructions 和工具 description 承担；索引摘要及推断关系用于定位，核实实现仍需读取源码。没有测量时，不承诺上下文大小、token 节省或模型行为收益。
+MCP 服务查询项目索引。概览文件存在不代表会话已连接。用 `remy-cc verify` 检查注册，在「MCP查询」分组设置查询参数。使用 `query_navigate` 前请核对[模型请求与缓存条件](MCP_TOOLS_zh.md#query_navigate)。
 
 ## 开发与测试
 

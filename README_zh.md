@@ -50,11 +50,12 @@ remy-cc verify
 
 | 目标 | 从哪里开始 |
 | --- | --- |
-| 查找函数的调用者 | [查看索引](skills/remy-lookup/README_zh.md)，或请 Claude 使用 [MCP 查询](remy-src/MCP_README_zh.md)。修改前回到源码核实定义。 |
+| 了解项目范围 | [建立索引](skills/remy-index/README_zh.md)，用 [`/remy-lookup`](skills/remy-lookup/README_zh.md) 查看上次生成的概览。 |
+| 查找调用者或导入者 | 请 Claude 用 `query_callers` 查函数，用 `query_dependencies` 查文件。[看一个三文件示例](remy-src/MCP_README_zh.md)。 |
 | 按计划修改并检查 | 保留[计划](skills/remy-plan/README_zh.md)，执行[修改](skills/remy-patch/README_zh.md)，再[审计](skills/remy-audit/README_zh.md)计划、日志与代码是否一致。 |
 | 换个会话继续 | 用[里程碑](skills/remy-milestone/README_zh.md)记录已作的决定和未完成的工作。 |
 
-**模型服务与数据：** [索引摘要](skills/remy-index/README_zh.md)是可选功能。配置模型服务后，生成摘要可能发送源码内容，`query_navigate` 可能发送查询意图和候选索引信息。启用前请在 `remy-cc config` 中核对服务地址。
+**模型服务与数据：** [索引摘要](docs/GUIDE_zh.md#设置索引摘要)是可选功能。配置模型服务后，生成摘要可能发送源码内容，`query_navigate` 可能发送查询意图和候选索引信息。启用前请在 `remy-cc config` 中核对服务地址。
 
 [全部技能与命令](docs/REFERENCE_zh.md) · [安装、侧栏与卸载](docs/GUIDE_zh.md) · [开发与持续集成](docs/TESTING_zh.md) · [MIT 许可证](LICENSE) · [第三方样本许可](docs/REFERENCE_zh.md#第三方测试样本)
 

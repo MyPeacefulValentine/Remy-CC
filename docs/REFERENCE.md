@@ -23,9 +23,24 @@ The rust scanner is the sole production provider. At daemon start, a state datab
 
 The settings editor manages Remy parameters, the bundled sidebar, shared and project-specific local read directories. Host credentials and native permissions remain in Claude Code settings.
 
+## Model service settings
+
+Use **LLM Service** in `remy-cc config` to edit user defaults. Check the project endpoint before sending code. Keep TLS verification enabled. See the [summary controls](GUIDE.md#configure-index-summaries) for confirmation modes.
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `REMY_LLM_API_KEY` | — | API key; user configuration or process environment only |
+| `REMY_LLM_MODEL` | `deepseek-v4-flash` | Model name |
+| `REMY_LLM_BASE_URL` | `https://api.deepseek.com/v1/chat/completions` | API endpoint |
+| `REMY_LLM_MAX_WORKERS` | `8` | Concurrent threads (range: `1..64`) |
+| `REMY_LLM_RETRY_LIMIT` | `8` | Retry count (range: `0..32`; retry delay capped at 60 seconds) |
+| `REMY_LLM_TIMEOUT` | `300` | Timeout in seconds (range: `30..3600`) |
+| `REMY_LLM_MAX_TOKENS` | `32768` | Response token limit (range: `1024..1048576`) |
+| `REMY_LLM_TLS_INSECURE` | `false` | Disable TLS certificate verification for the LLM endpoint (insecure); user configuration or process environment only |
+
 ## Workflows
 
-Use only the steps your change needs. Start with `/remy-index` for a local structural scan. Model summaries need a configured API key. To compare an implementation with its plan, keep the task packet from `/remy-plan` and the change log from `/remy-changelog` for `/remy-audit`. A task packet does not grant permission.
+Use only the steps your change needs. For a local graph only, use `remy-cc scan`. The [index skill](../skills/remy-index/README.md) can also send source to a configured model service. To compare an implementation with its plan, keep the task packet from `/remy-plan` and the change log from `/remy-changelog` for `/remy-audit`. A task packet does not grant permission.
 
 1. **`/remy-plan`** — Review architecture risks. Resolve ambiguities. 5-table audit with verification plan. Outputs a task packet. ([doc](../skills/remy-plan/README.md))
 2. **`/remy-patch [packet]`** — Apply changes with dependency tracing. Optionally constrained by the task packet. ([doc](../skills/remy-patch/README.md))
@@ -86,7 +101,7 @@ Code-task strategy follows goals, contracts and responsibility rather than binar
 | `/remy-audit` | Verify consistency between plan, changelog, and actual code | [📖](../skills/remy-audit/README.md) |
 | `/remy-milestone` | Generate a history report and update the project timeline | [📖](../skills/remy-milestone/README.md) |
 | `/remy-index` | Parse source code to generate semantic summaries and call graph data | [📖](../skills/remy-index/README.md) |
-| `/remy-lookup` | Display the current logic index | [📖](../skills/remy-lookup/README.md) |
+| `/remy-lookup` | Show the saved index overview without rescanning | [📖](../skills/remy-lookup/README.md) |
 | `/remy-tree` | Regenerate the project directory snapshot | [📖](../skills/remy-tree/README.md) |
 | `/remy-debug` | Diagnosis-only debugging | [📖](../skills/remy-debug/README.md) |
 | `/remy-reposcout` | Inspect a GitHub repository in a sandboxed temporary directory | [📖](../skills/remy-reposcout/README.md) |
@@ -99,7 +114,7 @@ Decision-relevant claims use `[✓]`, `[~]`, `[?]`, or `[×]`, with an optional 
 
 ## Runtime architecture
 
-`remy-cc scan` indexes Python, C/C++, TypeScript and Rust locally. The production scanner is built into the Rust binary. Python tree-sitter packages and `struct_scan.py` belong to development and comparison tests, not the installed scanner. The daemon runs background jobs and hosts the settings editor. Hooks and the MCP server share the project SQLite index. The `gh` CLI is needed for `/remy-reposcout` and GitHub Actions mode in `/remy-ci`. Environment activation follows project instructions.
+`remy-cc scan` indexes Python, C/C++, TypeScript and Rust locally. The production scanner is built into the Rust binary. The bundled scanner does not depend on Python tree-sitter packages. The Python summary stage still uses language parsers to extract pending source segments; Rust extraction needs the Python Rust grammar. `struct_scan.py` is a development and comparison tool. The daemon runs background jobs and hosts the settings editor. Hooks and the MCP server share the project SQLite index. The `gh` CLI is needed for `/remy-reposcout` and GitHub Actions mode in `/remy-ci`. Environment activation follows project instructions.
 
 `/remy-patch` uses the packet to scope its work. The pre-tool guard checks selected evidence references, not a per-file allowlist. Native Markdown plans are not automatically converted to task packets.
 
@@ -143,31 +158,11 @@ Relationships retain their index provenance categories, including mixed, missing
 
 The relationship body is read from one SQLite snapshot after job coordination. IPC freshness describes the related files observed for this request, not all daemon jobs or an atomic snapshot shared with the body. If the initial daemon connection fails, the body is still attempted; errors after connection retain the diagnostic/no-output path. Output is context only: the hook states no permission decision, so the host keeps its own permission flow for the Read. Enrichment produces output only for a target inside the request's `cwd`. An empty body and freshness produce no output.
 
-## MCP Server [📖](../remy-src/MCP_README.md)
+## MCP queries
 
-The `remy-index` MCP server exposes 13 query tools over the Model Context Protocol, giving Claude direct access to the code intelligence graph:
+[Trace a caller or an import](../remy-src/MCP_README.md) · [All 13 tools and parameters](MCP_TOOLS.md) · [Server and freshness checks](MCP_DEVELOPMENT.md)
 
-| Tool | Purpose |
-| :--- | :--- |
-| `query_symbol` | Find symbol definitions by name — location, type, signature, layer |
-| `query_symbol_summary` | Get symbol-level summary and docstring |
-| `query_file_summary` | Get file-level semantic summary (role, key symbols, layer) |
-| `query_callers` | BFS upstream callers (supports `include_ambiguous` and `static_only`) |
-| `query_callees` | BFS downstream callees |
-| `query_impact` | Full impact analysis for modified files (equivalent to `impact.py` CLI) |
-| `query_patterns` | Query event/callback registration patterns |
-| `query_search` | Structured symbol search with all/any/phrase matching, language/type/path filters, and edit-distance fallback |
-| `query_flow` | Find call paths among named symbols via bidirectional BFS |
-| `query_cluster_summary` | Per-cluster semantic summary (short / full) and metadata |
-| `query_cluster_files` | List a cluster's member files with layer; optional inline short summaries |
-| `query_navigate` | Intent-driven navigation across cluster → file → symbol with relevance scoring |
-| `query_dependencies` | File-level import/include relations (up/down/both) — pure import dependencies the call graph does not express |
-
-The server computes a shared **index staleness warning at MCP process startup**, using stored `source_commit` versus git HEAD, tracked dirty-file counts when commits match, or struct_hash sampling when commit comparison is unavailable. The warning is reused for the process lifetime, not recomputed on each query; results starting with `Error:` are returned without that prefix. No warning does not prove current index consistency, and edits after startup do not automatically produce a new warning.
-
-The server is registered in `~/.claude.json` during installation and launched automatically by Claude Code at session start. Queries use short-lived SQLite connections opened with read/write flags and WAL; ordinary fact/graph/search queries do not write indexed records. `query_navigate` returns a parseable cache hit directly; on a cache miss with candidates and a configured API key, it may send the intent and candidate index information to the configured model service. Without a key it uses heuristics. A parseable nonempty model ranking attempts a `judge_cache` write; write failure does not establish that the ranking was saved. Configure via the "MCP Server" group in `remy-cc config` and the shared model-service settings.
-
-The context injection system always renders **MCP Minimal mode**, without checking MCP connection state: file/symbol/cluster counts, the index timestamp from database `meta.last_updated` (`Unknown` when absent, not the view generation time), then a cluster map with `label (name)` locators and currently usable short summaries or localized placeholders. A short `query_symbol` / `query_search` / `query_dependencies` entry follows the map and applies only to sessions already connected to MCP. Server instructions and tool descriptions carry the detailed query guidance and side-effect boundaries; index summaries and inferred relationships help locate code, but implementation verification requires reading source. No context-size, token-saving, or model-behavior benefit is claimed without measurement.
+The MCP server reads the project index. The overview can exist without a live connection. Use `remy-cc verify` to check registration. The **MCP Queries** group controls query settings. Check the [model request and cache conditions](MCP_TOOLS.md#query_navigate) before using `query_navigate`.
 
 ## Development and testing
 
