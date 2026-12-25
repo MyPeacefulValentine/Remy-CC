@@ -7,7 +7,7 @@
 Remy builds a local map of definitions, callers and imports so you can trace a change before editing. Its Claude Code hooks add context to file reads, and its skills let you compare the resulting code with a plan or carry a milestone into another session.
 
 > [!IMPORTANT]
-> **Upgrading from 2.4.0?** Its `update` command replaces the binary before checking conflicts. Use the [2.4.1 upgrade instructions](docs/releases/v2.4.1.md) instead. Do not overwrite the installed binary first. Upgrades keep existing Claude Code permissions, including broad rules from older versions.
+> **Upgrading from 2.4.0 or 2.4.1?** Older `update` paths can replace the binary before checking conflicts. Use the [2.4.2 upgrade instructions](docs/releases/v2.4.2.md) instead. Do not overwrite the installed binary first. Upgrades keep existing Claude Code permissions, including broad rules from older versions.
 
 ## Install and verify
 

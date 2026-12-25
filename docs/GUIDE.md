@@ -8,7 +8,7 @@ Start with the [installation steps](../README.md#install-and-verify). This guide
 
 The updater in v2.4.0 replaces the executable before running the installer. To adopt the new ordering from v2.4.0, use the release bootstrap or run `install --non-interactive` directly from the verified new executable before replacing the installed executable. If a daemon was running, run `remy-cc restart` after that installation succeeds.
 
-Exit code `3` from `install` or the new `update` means deployment completed but configuration did not. Review the reported file, preserve any edits, then run the installed `remy-cc install --non-interactive`. Restart a previously running daemon with `remy-cc restart`, then run `remy-cc verify`. Verification includes the MCP command and arguments. A same-version update does not repair configuration. See the [2.4.1 notes](releases/v2.4.1.md).
+Exit code `3` from `install` or the new `update` means deployment completed but configuration did not. Review the reported file, preserve any edits, then run the installed `remy-cc install --non-interactive`. Restart a previously running daemon with `remy-cc restart`, then run `remy-cc verify`. Verification includes the MCP command and arguments. A same-version update does not repair configuration. See the [2.4.2 notes](releases/v2.4.2.md).
 
 If a managed file conflicts, back up local edits before resolving it. The installer checks known conflicts before deployment; interrupted writes do not have a whole-install rollback guarantee. If a global language change fails to synchronize, resolve any local edits, run `remy-cc sync-language` and then `remy-cc verify`.
 

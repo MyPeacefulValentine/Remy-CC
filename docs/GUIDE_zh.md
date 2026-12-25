@@ -8,7 +8,7 @@
 
 v2.4.0 自带的更新器会先替换二进制，再运行新版安装器。从 v2.4.0 首次迁移到采用新顺序的版本时，请用发行版引导脚本，或直接从已校验的新版二进制运行 `install --non-interactive`，不要先手工替换已安装的程序。如果后台服务原本在运行，安装成功后执行 `remy-cc restart`。
 
-若 `install` 或新版 `update` 返回 `3`，表示程序已部署，但后续配置未完成。先检查报错文件并保留本地修改，再用已安装程序执行 `remy-cc install --non-interactive`。如后台服务先前在运行，执行 `remy-cc restart`，再执行 `remy-cc verify`。验证包含 MCP 注册命令与参数；同版本 `update` 不会执行修复。详见[2.4.1 发行说明](releases/v2.4.1.md)。
+若 `install` 或新版 `update` 返回 `3`，表示程序已部署，但后续配置未完成。先检查报错文件并保留本地修改，再用已安装程序执行 `remy-cc install --non-interactive`。如后台服务先前在运行，执行 `remy-cc restart`，再执行 `remy-cc verify`。验证包含 MCP 注册命令与参数；同版本 `update` 不会执行修复。详见[2.4.2 发行说明](releases/v2.4.2.md)。
 
 受管文件发生冲突时，请先备份本地修改再处理冲突。安装器会在部署前检查已知冲突，但写入中断时不能保证整套回滚。若全局切换语言后同步失败，请处理本地修改，执行 `remy-cc sync-language`，再执行 `remy-cc verify`。
 
