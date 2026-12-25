@@ -1,12 +1,18 @@
 ---
 name: remy-patch
-description: Apply code changes with task-scoped strategy and recovery records. Accepts existing evidence packets or standalone requests.
+description: Execute plan or evidence packets within declared scope, with freshness, recovery and acceptance checks; standalone requests remain bounded.
 allowed-tools: Read, Edit, Write, Grep, Glob, Bash, AskUserQuestion
 argument-hint: "[task_packet_file (optional)]"
 disable-model-invocation: true
 ---
 
 # Code Modification Standards
+
+## Execution modes and semantic roles
+
+`remy-plan → remy-patch` is the primary execution path. Packet mode carries the plan's declared scope, evidence and acceptance checks into editing; standalone mode remains available for explicit user requests but does not receive packet-specific checks. A packet is an execution constraint and evidence carrier, not permission, a correctness proof or a target-scoped authorization list.
+
+Keep these roles separate: `sender_payload.plan[]` carries steps, `analysis` carries strategy and risks, `assumptions` carries unresolved premises, `proposed_changes[]` declares packet scope, `evidence[]` records files actually read, and verification text describes checks rather than results. User decisions and authorization remain separate from all of them. Read `skills/remy-plan/plan_patch_state_contract.md` before packet loading or standalone discovery; it defines the compact state transitions and stop conditions.
 
 ## 1. Input Requirements (Mental Model)
 Although strict schema validation is disabled, you MUST internally structure your approach around these inputs:
@@ -73,7 +79,7 @@ Apply `rules/reasoning-and-decisions.md` to task strategy: distinguish requireme
 
 **If NO argument provided:**
 -   If `.claude/temp_task/.active_packet` exists, inspect its task association. Do not delete it merely because no packet argument was provided. Request confirmation before clearing state outside the approved plan; do not remove a marker to bypass an active rejection.
--   Proceed directly to Phase 1.
+-   Proceed directly to Phase 1 within the user-approved request and native permissions. The absence of a packet does not widen scope. If discovery reveals a new contract, ownership, migration, external effect or acceptance decision, stop and resolve it before editing.
 
 **Phase 1: Discovery & Tracing (Mandatory)**
 1.  **Map Dependencies**:

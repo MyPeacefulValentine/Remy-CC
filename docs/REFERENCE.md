@@ -42,8 +42,8 @@ Use **LLM Service** in `remy-cc config` to edit user defaults. Check the project
 
 Use only the steps your change needs. For a local graph only, use `remy-cc scan`. The [index skill](../skills/remy-index/README.md) can also send source to a configured model service. To compare an implementation with its plan, keep the task packet from `/remy-plan` and the change log from `/remy-changelog` for `/remy-audit`. A task packet does not grant permission.
 
-1. **`/remy-plan`** — Review architecture risks. Resolve ambiguities. 5-table audit with verification plan. Outputs a task packet. ([doc](../skills/remy-plan/README.md))
-2. **`/remy-patch [packet]`** — Apply changes with dependency tracing. Optionally constrained by the task packet. ([doc](../skills/remy-patch/README.md))
+1. **`/remy-plan`** — Separate goals, decisions, evidence and acceptance checks. Includes a five-table audit and writes a task packet only when authorized, permitted and unblocked. ([doc](../skills/remy-plan/README.md))
+2. **`/remy-patch [packet]`** — Execute the plan or evidence packet within its declared scope, with freshness, recovery and acceptance checks. Standalone requests remain bounded by user approval. ([doc](../skills/remy-patch/README.md))
 3. **`/remy-testgen`** — Generate unit tests. Post-hoc mode (default) or TDD mode (generates red test skeletons from plan packets or stubs). Supports effort levels and configurable coverage thresholds. ([doc](../skills/remy-testgen/README.md))
 4. **`/remy-inspect`** — Multi-angle defect prediction, test execution, branch coverage, semantic quality audit. Supports effort levels. ([doc](../skills/remy-inspect/README.md))
 5. **`/remy-changelog`** — Generate a structured changelog recording what changed and why. ([doc](../skills/remy-changelog/README.md))
@@ -92,14 +92,14 @@ Code-task strategy follows goals, contracts and responsibility rather than binar
 
 | Command | Purpose | Doc (Link) |
 | :--- | :--- | :--- |
-| `/remy-plan` | Deep analysis and planning before writing code — 5-table audit with assumption manifest, scenario probes, and verification plan | [📖](../skills/remy-plan/README.md) |
-| `/remy-patch` | Apply code changes with dependency tracing, discovery checkpoint, and decision logging | [📖](../skills/remy-patch/README.md) |
-| `/remy-inspect` | Multi-angle defect prediction + test execution + semantic quality audit (effort: low/medium/high) | [📖](../skills/remy-inspect/README.md) |
+| `/remy-plan` | Separate goals, decisions, evidence and acceptance before writing code — 5-table audit and structured execution packet | [📖](../skills/remy-plan/README.md) |
+| `/remy-patch` | Execute a plan or evidence packet within declared scope, with freshness, recovery and acceptance checks | [📖](../skills/remy-patch/README.md) |
+| `/remy-inspect` | Post-change code inspection with evidence-scoped defect candidates, optional temporary probes and test-quality audit | [📖](../skills/remy-inspect/README.md) |
 | `/remy-testgen` | Generate persistent unit tests — post-hoc (default) or TDD mode with multi-angle agent analysis | [📖](../skills/remy-testgen/README.md) |
 | `/remy-secure` | Security-focused review of branch changes — regex pre-scan + parallel category agents + false-positive filtering | [📖](../skills/remy-secure/README.md) |
-| `/remy-changelog` | Generate a structured changelog recording modifications and impact | [📖](../skills/remy-changelog/README.md) |
-| `/remy-audit` | Verify consistency between plan, changelog, and actual code | [📖](../skills/remy-audit/README.md) |
-| `/remy-milestone` | Generate a history report and update the project timeline | [📖](../skills/remy-milestone/README.md) |
+| `/remy-changelog` | Create a temporary audit input separating confirmed decisions, proposals and performed checks | [📖](../skills/remy-changelog/README.md) |
+| `/remy-audit` | Perform evidence-scoped intent, log and code verification; statuses describe the inspected scope | [📖](../skills/remy-audit/README.md) |
+| `/remy-milestone` | Record historical decisions and progress for long-lived or cross-session work | [📖](../skills/remy-milestone/README.md) |
 | `/remy-index` | Parse source code to generate semantic summaries and call graph data | [📖](../skills/remy-index/README.md) |
 | `/remy-lookup` | Show the saved index overview without rescanning | [📖](../skills/remy-lookup/README.md) |
 | `/remy-tree` | Regenerate the project directory snapshot | [📖](../skills/remy-tree/README.md) |

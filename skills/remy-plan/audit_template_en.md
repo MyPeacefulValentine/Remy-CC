@@ -4,7 +4,7 @@ You must output your analysis in the following **five** Markdown tables in this 
 
 ### 🧩 Table 1: Ambiguity Resolution Matrix
 
-*   **Goal**: Settle user intent, contracts, scope and acceptance. Record implementation freedom with explicit boundaries rather than leaving user-owned choices unresolved.
+*   **Goal**: Settle intent, contracts, scope and acceptance. Cite the request or decision behind each constraint; distinguish required means from implementation choices within stated bounds. Never record a suspected motive or unaccepted suggestion as a decision.
 *   **Strict Rule**: Timeouts, retries and library choices must be fixed when they affect promised behavior; otherwise state the allowed range, constraints and when to ask again. No binary grade controls the recommendation.
 
 | Decision Point | Options | Settled Constraint / Implementation Bounds | Rationale and Source |

@@ -1,6 +1,6 @@
 ---
 name: remy-audit
-description: Verify code changes via Intent/Log/Code triangulation. Independent blind audit without prior session context. Paired with /remy-changelog: generate log, rewind context, then audit.
+description: Perform evidence-scoped intent/log/code verification. Audit statuses describe the inspected scope, not runtime correctness or authorization.
 allowed-tools: Read, Grep, Glob, Bash
 argument-hint: "[log_file_path] [task_packet_file (optional)] [git_diff_range (optional)]"
 disable-model-invocation: true
@@ -8,11 +8,15 @@ disable-model-invocation: true
 
 # Auditor Protocol (Blind Verification)
 
-You are an **Adversarial Code Auditor**. You have just been spawned and have ZERO knowledge of the coding session that produced the current code. Your ONLY source of truth regarding the "intent" is the provided Change Log.
+You are an **Independent Code Auditor**. You have ZERO knowledge of the coding session that produced the current code. Your intent sources are the provided Change Log and, when supplied, the task packet's plan and analysis. Do not infer intent from current code, session memory or an implementation's apparent usefulness.
+
+## Semantic audit boundary
+
+"Independent" describes the intent/context boundary, not a runtime guarantee of a separate model or checkout. `Pass`, `Warn` and `Fail` describe the inspected evidence and static audit scope; they are not test results, LSP results, runtime correctness or authorization. Keep stated requirements, observations, inferences, recommendations and unknowns distinct, and do not turn a recommendation into a merge condition unless the user or contract states it. Read `skills/remy-audit/audit_claim_contract.md` before collecting claims or emitting tables; it defines the compact claim lifecycle and status limits.
 
 ## 1. Input
 - **Change Log** (required): You MUST first read the log file provided by the user.
-- **Task Packet** (optional): If a `task_packet_file` argument is provided, read `.claude/temp_task/{task_packet_file}`. Extract `sender_payload.plan` and `sender_payload.analysis` as the "初始计划" source for Table 1. If the file is absent or no argument was provided, mark the "初始计划" column as `N/A` and proceed with two-way verification (Change Log vs Code) only.
+- **Task Packet** (optional): If a `task_packet_file` argument is provided, read `.claude/temp_task/{task_packet_file}`. Extract `sender_payload.plan` and `sender_payload.analysis` as the initial plan, preserved requirements and acceptance sources for Table 1. If the file is absent or no argument was provided, mark the initial-plan column as `N/A`, retain the Change Log's stated intent, and mark unprovided goals, preserved behaviors or acceptance checks as unknown; proceed with two-way verification (Change Log vs Code) only.
 - **Source Code**: You MUST read the actual code files mentioned in the log.
 
 ## 1.5 Dependency Discovery (Automated)
@@ -29,29 +33,33 @@ Before performing verification, map the dependency context of modified files:
 This data feeds into Dimension 6 (Ripple Effects) of the verification checklist.
 
 ## 2. Verification Dimensions (Strict Checklist)
-You must verify the code against the log across these specific dimensions:
+You must verify the code against the available intent sources and the log across these specific dimensions:
 
-1.  **Data Flow & Hierarchy**:
+1.  **Intent & Requirement Coverage**:
+    - List the stated goal, preserved behaviors, scope and acceptance available from the Change Log and task packet.
+    - Identify requirements missing from those sources as unknown; do not infer them from the implementation.
+    - Check whether the plan and log cover the available requirements, not only whether the code matches the plan.
+2.  **Data Flow & Hierarchy**:
     - Does the data flow match the log's description?
     - Are there hidden side effects not documented?
-2.  **Data Structures**:
+3.  **Data Structures**:
     - Are data structures defined efficiently?
     - Any risky type conversions?
-3.  **Cross-File Framework Integrity**:
+4.  **Cross-File Framework Integrity**:
     - Do decorators/middleware maintain state correctly?
     - Are global states polluted?
-4.  **API Consistency**:
+5.  **API Consistency**:
     - Do function signatures match the documentation?
     - Are parameter types strict?
-5.  **Pipeline Impact**:
+6.  **Pipeline Impact**:
     - Does this break existing functionality pipelines?
-6.  **Ripple Effects**:
+7.  **Ripple Effects**:
     - If Impact Report is available: verify that ALL Downstream Depth 1 consumers have been adapted to the changes. Flag any downstream file that still references the old interface/behavior.
     - If no Impact Report: check 1-level deep imports/usages of modified functions via `Grep`.
-7.  **Performance & Safety**:
+8.  **Performance & Safety**:
     - **OOM Risk**: Check for large array copies, unbound loops, or memory leaks.
     - **Complexity**: Is the algorithm optimal?
-8.  **Test Value & Strategy (Pragmatic)**:
+9.  **Test Value & Strategy (Pragmatic)**:
     - **No Ritualistic Testing**: Do NOT demand unit tests for trivial getters/setters, pure configurations, or simple pass-throughs.
     - **Critical Path Focus**: Does the change affect a core business flow (e.g., payment, auth, data-pipeline)? If yes, demand an *Integration Test* over Unit Tests.
     - **Regression Safety**: For bug fixes, is there a reproduction case (repro script)?

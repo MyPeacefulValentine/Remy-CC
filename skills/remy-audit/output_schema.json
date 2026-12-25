@@ -6,7 +6,7 @@
   "properties": {
     "intent_verification": {
       "type": "array",
-      "description": "意图与实现对照表：交叉验证 初始计划、ChangeLog、实际代码",
+      "description": "意图与实现对照表：基于可取得的初始计划、ChangeLog 和实际代码，检查目标、保留要求、范围与实现覆盖情况",
       "items": {
         "type": "object",
         "required": ["dimension", "initial_plan", "log_claim", "actual_code", "location", "verdict"],

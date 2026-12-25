@@ -1,6 +1,6 @@
 # remy-debug (Bug Diagnosis)
 
-remy-debug traces root cause of bugs through a structured hypothesis loop with a circuit breaker. It produces a diagnosis report and an evidence packet compatible with `/remy-patch`. It does NOT modify source code.
+remy-debug analyzes a bug's failure mechanism through an evidence-scoped hypothesis loop with a circuit breaker. It separates observations, hypotheses, scoped mechanism candidates and proposals, then produces a diagnosis report and an evidence packet compatible with `/remy-patch`. The packet is evidence, not permission or proof of correctness. It does NOT modify source code.
 
 ## When to Use
 
@@ -31,12 +31,12 @@ Parses stack traces or greps error keywords to identify suspect files. Runs impa
 Outputs a structured report to `.claude/temp_debug/debug_{timestamp}.md` containing:
 - Symptom description
 - Hypothesis chain with evidence
-- Root cause conclusion
+- A scoped failure-mechanism candidate or unresolved question
 - Suggested fix (without implementing it)
 
 ### Phase 4: Evidence Packet
 
-Generates a `.claude/temp_task/task_*.json` packet for `/remy-patch` to execute the fix.
+Generates a `.claude/temp_task/task_*.json` packet. `/remy-patch` may execute a fix only when the diagnosis supports write mode; an inconclusive diagnosis uses `mode=investigate`.
 
 ### Phase 5: Stop Protocol
 
@@ -59,3 +59,7 @@ After the report and packet are written, prints the diagnosis summary and the fo
 - `file:line` pattern: treated as location reference
 - Other text: treated as error description
 - `--since <ref>`: scopes regression analysis to changes after the given git ref
+
+## Related File
+
+`debug_state_contract.md` defines the diagnosis state transitions and packet invariants used by the protocol.

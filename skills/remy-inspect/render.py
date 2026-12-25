@@ -5,15 +5,15 @@ Uses Jinja2 when available, falls back to str.format()-based rendering.
 
 import json
 import os
-import re
 from datetime import datetime
 
 JINJA2_AVAILABLE = False
 try:
     import jinja2
-    JINJA2_AVAILABLE = True
 except ImportError:
-    pass
+    jinja2 = None
+else:
+    JINJA2_AVAILABLE = True
 
 SKILL_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES_DIR = os.path.join(SKILL_DIR, "templates")
@@ -47,8 +47,11 @@ def render_template(template_name, context):
 
 
 def _render_jinja2(template_name, context):
-    env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(TEMPLATES_DIR),
+    if jinja2 is None:
+        raise RuntimeError("Jinja2 is unavailable; use the fallback renderer")
+    jinja2_module = jinja2
+    env = jinja2_module.Environment(
+        loader=jinja2_module.FileSystemLoader(TEMPLATES_DIR),
         keep_trailing_newline=True,
         trim_blocks=True,
         lstrip_blocks=True,
@@ -97,7 +100,7 @@ def _render_report_fallback(ctx):
         accuracy = ctx.get("prediction_accuracy", {})
         total_p = accuracy.get("total", len(predictions))
         confirmed_p = accuracy.get("confirmed_by_test", 0)
-        lines.append(f"**Accuracy**: {confirmed_p}/{total_p} scenarios confirmed by test failures")
+        lines.append(f"**Observed candidate confirmations**: {confirmed_p}/{total_p} candidates confirmed by test failures; this is not a calibrated accuracy score")
         lines.append("")
         lines.append("| Symbol | Category | Scenario | Priority | Test Result |")
         lines.append("| :--- | :--- | :--- | :--- | :--- |")

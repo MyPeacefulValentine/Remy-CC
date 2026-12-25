@@ -1,6 +1,6 @@
 ---
 name: remy-milestone
-description: Record technical decisions and progress as a persistent milestone report. Use before /compact or at task completion.
+description: Record technical decisions and progress as a persistent milestone report for long-lived or cross-session work; use before /compact only when a handoff record is needed.
 allowed-tools: Read, Grep, Glob, Bash, Edit, Write
 disable-model-invocation: true
 ---
@@ -8,10 +8,13 @@ disable-model-invocation: true
 # Milestone Reporting Skill
 
 ## Overview
-This skill defines the protocol for documenting project milestones. It ensures that technical decisions, experimental results, and architectural changes are preserved beyond the short-term memory of a single session.
+This skill defines the protocol for documenting project milestones. It preserves technical decisions, experimental results and architectural changes beyond a single session.
+
+A milestone report is historical evidence and a handoff aid. Its timeline entry is not a current requirement, user goal, authorization or proof that an effect remains valid. Record the source, scope and evidence state of decisions when they matter. Read `skills/remy-milestone/milestone_history_contract.md` before generating or synchronizing a report; it defines the compact history lifecycle and validity limits.
 
 ## When to Use
-- **BEFORE /compact**: You MUST run this skill manually before compacting context.
+- **Long-lived or cross-session work**: Use when decisions, unfinished work or performed checks must remain discoverable.
+- **Before /compact**: Use only when the current context needs a durable handoff record.
 - **Milestone Reached**: Use when you have finished a meaningful piece of work (feature, fix, refactor).
 
 ## Workflow
@@ -20,8 +23,8 @@ This skill defines the protocol for documenting project milestones. It ensures t
 Before generating any files, you MUST perform a deep audit of the work done.
 
 1.  **Identify Scope**:
-    *   Review `git log` to identify all commits since the last milestone.
-    *   If no commits exist, include staged changes (`git diff --staged`).
+    *   Review `git status` and `git log` to identify commits since the last milestone and the current working-tree state.
+    *   Include both staged and unstaged changes (`git diff --cached` and `git diff`) when they are within the reported scope; do not treat staging as evidence that a change is complete.
 2.  **Task-Scoped Audit**:
     *   **Trace**: Inspect callers and dependencies relevant to the reported changes.
     *   **Read**: Verify definitions that support technical claims; do not infer implementation from usage. Procedure: `~/.claude/skills/remy-plan/saturation_protocol.md`.

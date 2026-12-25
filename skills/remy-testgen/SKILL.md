@@ -15,12 +15,15 @@ Generate persistent unit tests and write them into the project's test directory.
 
 Use the shared task-planning core in `rules/reasoning-and-decisions.md` without changing this skill's modes, coverage budget, report or packet structure. Carry goals, preservation requirements, responsibility boundaries and unknowns through the existing text fields. Test writes and subsequent implementation require their own applicable authorization.
 
+Read `skills/remy-testgen/testgen_state_contract.md` before target and scenario design. It separates characterization, conformance and TDD purposes, defines oracle sources and failure classifications, and keeps implementation changes in `/remy-patch`.
+
 ## External Files
 
 > **Path Convention**: All paths below are relative to `~/.claude/`. Use `Read("~/.claude/skills/remy-testgen/...")` to access them.
 
 | File | Purpose |
 | :--- | :--- |
+| `skills/remy-testgen/testgen_state_contract.md` | Test-generation lifecycle, oracle and failure-classification contract. |
 | `skills/remy-testgen/frameworks.json` | Test framework detection rules (Phase 2). User-extensible. |
 | `skills/remy-testgen/schemas/test_scenario.json` | Output schema for test generation agents (Phase 3). |
 | `skills/remy-testgen/prompts/generate_behavioral.md` | Agent A: Behavioral contract analysis prompt (medium+). |
@@ -143,7 +146,7 @@ For each symbol in `target_set`:
 
 ## 3. Phase 3: Test Case Design
 
-**Goal**: Design test cases for uncovered symbols. State whether a case characterizes current behavior or checks conformance to a requirement. Derive conformance expectations from the task or an inspected contract, not solely from possibly defective implementation. Keep the source and any unknown premise in the existing description fields.
+**Goal**: Design persistent test cases with an explicit purpose and oracle source. State whether a case characterizes current behavior, checks conformance to a requirement or defines TDD behavior. Derive conformance expectations from the task or an inspected contract, not solely from possibly defective implementation. Keep the source and any unknown premise in the existing description fields.
 
 ### 3.1 Low Effort (Heuristic Generation)
 
@@ -322,7 +325,8 @@ In TDD mode, generated tests MUST:
 Read `TEST_COVERAGE_THRESHOLD` from environment (default: `80`).
 
 1. **If coverage tool available**: Use the `coverage_command` from `frameworks.json`.
-2. **If coverage tool unavailable**: Perform static analysis — enumerate branches in target functions and check whether tests exercise both sides.
+2. **If coverage tool unavailable**: Perform static analysis — enumerate branches in target functions and identify unobserved paths.
+3. Coverage is a diagnostic signal for selecting tests, not a correctness proof or a reason to weaken assertions.
 
 ### 6.2 Coverage Report
 
@@ -480,7 +484,7 @@ The `Packet` line is printed only in TDD mode.
 
 ## 9. Critical Rules
 
-1. **Never modify implementation code**. This skill generates tests only. Implementation changes are the responsibility of `/remy-patch` and `/remy-inspect`.
+1. **Never modify implementation code**. This skill generates tests and TDD handoffs only. Implementation changes are the responsibility of `/remy-patch`; `/remy-inspect` reports post-change findings without fixing production code.
 2. **Never overwrite existing test files without user confirmation** via `AskUserQuestion`.
 3. **Never generate tests that depend on implementation internals** (private methods, internal state). Test the public interface.
 4. **Never lower the coverage threshold below `TEST_COVERAGE_THRESHOLD`**. The env var is the single source of truth.

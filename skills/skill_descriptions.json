@@ -1,19 +1,19 @@
 {
   "remy-plan": {
-    "en": "Plan code changes using task-scoped strategy, five-table audits and the existing evidence-packet workflow.",
-    "zh-CN": "按任务边界与契约规划代码变更，保留五表审计和原证据包工作流。"
+    "en": "Resolve goals, decisions and evidence before code changes; prepare a five-table audit and structured execution packet.",
+    "zh-CN": "在修改代码前厘清目标、决定和证据；完成五表审计并准备结构化执行任务包。"
   },
   "remy-patch": {
-    "en": "Apply code changes with task-scoped strategy and recovery records. Accepts existing evidence packets or standalone requests.",
-    "zh-CN": "按任务策略修改代码并保留恢复与决定记录；接受原证据包或独立修改需求。"
+    "en": "Execute plan or evidence packets within declared scope, with freshness, recovery and acceptance checks; standalone requests remain bounded.",
+    "zh-CN": "在声明范围内执行计划或证据任务包，检查新鲜度、恢复与验收；独立需求仍受批准范围约束。"
   },
   "remy-inspect": {
-    "en": "Discover and run tests after code modification. Supports multi-angle defect prediction and coverage analysis. Recommended after large-scale edits or accumulated working tree changes.",
-    "zh-CN": "代码修改后发现并运行测试。支持多角度缺陷预判和覆盖率分析。建议在大规模编辑或工作区积累较多变更后使用。"
+    "en": "Inspect modified code for evidence-scoped defect candidates, acceptance gaps and test-quality risks; temporary probes are optional and production fixes go to /remy-patch.",
+    "zh-CN": "检视修改后的代码，发现有证据范围的缺陷候选、验收缺口和测试质量风险；临时探针可选，生产修复交给 /remy-patch。"
   },
   "remy-audit": {
-    "en": "Verify code changes via Intent/Log/Code triangulation. Independent blind audit without prior session context. Paired with /remy-changelog: generate log, rewind context, then audit.",
-    "zh-CN": "通过意图/日志/代码三角验证审查代码变更。无先验上下文的独立盲审。与 /remy-changelog 配对：生成日志、回退上下文、再执行审计。"
+    "en": "Perform evidence-scoped intent/log/code verification. Audit statuses describe the inspected scope, not runtime correctness or authorization.",
+    "zh-CN": "进行有证据范围的意图/日志/代码校验。审计状态只描述检查范围，不是运行时正确性或授权。"
   },
   "remy-index": {
     "en": "Scan source files (Python, C/C++, TypeScript, Rust) and generate semantic logic index via LLM. Index is injected into CLAUDE.md and used by hooks/skills for dependency analysis. Run after repo init or major changes.",
@@ -24,16 +24,16 @@
     "zh-CN": "显示当前逻辑索引概览（.claude/logic_tree_view.md），无需重新生成。"
   },
   "remy-debug": {
-    "en": "Diagnose bugs via hypothesis loop with circuit breaker. Diagnosis only — produces evidence packets for /remy-patch without modifying code.",
-    "zh-CN": "通过假设循环与熔断器诊断 Bug。仅诊断，为 /remy-patch 生成证据包，不修改代码。"
+    "en": "Diagnose failure mechanisms with an evidence-scoped hypothesis loop. Produces investigate/write packets for /remy-patch without modifying code.",
+    "zh-CN": "通过有证据范围的假设循环诊断故障机制。生成 investigate/write 任务包供 /remy-patch 使用，不修改代码。"
   },
   "remy-changelog": {
-    "en": "Generate a temporary change log recording code modifications. Paired with /remy-audit: generate log, rewind AI context (preserving code changes), then run blind audit.",
-    "zh-CN": "生成临时变更日志记录代码修改。与 /remy-audit 配对：生成日志后回退 AI 上下文（保留代码修改），再执行盲审。"
+    "en": "Create a temporary audit input for independent review, separating confirmed decisions, proposals and performed checks.",
+    "zh-CN": "为独立审计生成临时输入，区分已确认决定、提案和已执行检查。"
   },
   "remy-milestone": {
-    "en": "Record technical decisions and progress as a persistent milestone report. Use before /compact or at task completion.",
-    "zh-CN": "将技术决策和进展记录为持久化里程碑报告。在 /compact 前或任务完成时使用。"
+    "en": "Record historical decisions and progress for long-lived or cross-session work; use before /compact only when a handoff is needed.",
+    "zh-CN": "为长期任务或跨会话工作记录历史决定和进展；仅在需要交接时于 /compact 前使用。"
   },
   "remy-tree": {
     "en": "Refresh the project directory tree snapshot (.claude/project_tree.md). Use after file operations that alter structure.",
@@ -48,8 +48,8 @@
     "zh-CN": "审查分支变更中的安全漏洞。多阶段：正则预扫描、并行 Agent 和误报过滤。"
   },
   "remy-testgen": {
-    "en": "Generate persistent unit tests in post-hoc or TDD mode, distinguishing characterization from conformance and behavior failures from environment failures.",
-    "zh-CN": "生成后补或 TDD 单元测试，区分现状刻画与要求符合性，以及行为失败与环境失败。"
+    "en": "Generate persistent characterization, conformance or TDD tests with explicit oracle and failure classification; implementation changes go to /remy-patch.",
+    "zh-CN": "生成持久化现状刻画、要求符合性或 TDD 测试，明确 oracle 和失败分类；实现修改交给 /remy-patch。"
   },
   "remy-ci": {
     "en": "Analyze CI/CD failure logs (compile, link, test, sanitizer, QEMU, style, static analysis, build config). Supports GitHub Actions (gh CLI), local files, and pasted logs. Produces evidence packets for /remy-patch.",

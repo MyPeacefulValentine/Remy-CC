@@ -1,6 +1,6 @@
-# remy-testgen — Automated Test Generation Skill
+# remy-testgen — Persistent Test Generation Skill
 
-Generate persistent unit tests for existing or stub code. Supports post-hoc testing (default) and TDD mode (`--tdd`). Multi-angle agent analysis at medium/high effort levels.
+Generate persistent tests for existing or stub code. Supports post-hoc characterization/conformance and TDD mode (`--tdd`). It records the test oracle and failure interpretation, and hands implementation changes to `/remy-patch`; it is not the post-change code inspection workflow.
 
 ## Usage
 
@@ -58,6 +58,7 @@ The existing packet, report fields, effort levels and coverage flow remain. Requ
 
 | File | Purpose |
 | :--- | :--- |
+| `testgen_state_contract.md` | Test purpose, oracle and failure-classification contract. |
 | `frameworks.json` | Test framework detection rules. User-extensible. |
 | `schemas/test_scenario.json` | Agent output schema. |
 | `prompts/generate_behavioral.md` | Agent A: behavioral contract analysis. |

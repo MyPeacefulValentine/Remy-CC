@@ -1,6 +1,6 @@
 # remy-audit (Blind Consistency Verification)
 
-remy-audit performs independent consistency verification between the initial plan, change log, and actual code. It operates as an adversarial auditor with zero prior knowledge of the coding session — the change log is its only source of intent.
+remy-audit performs evidence-scoped consistency verification using the available initial plan, change log and actual code. Its independent perspective separates intent sources from the implementation, but does not prove runtime isolation. Audit statuses describe the inspected static scope, not test results, runtime correctness or authorization. It also checks whether the plan covers available goals, preserved behavior and acceptance, without inferring missing requirements from the implementation.
 
 ## When to Use
 
@@ -18,10 +18,11 @@ remy-audit performs independent consistency verification between the initial pla
 
 ### Phase 2: Verification
 
-Verifies the code against the log across 8 dimensions:
+Verifies the available intent sources, code and log across 9 dimensions:
 
 | Dimension | What is checked |
 | :--- | :--- |
+| Intent & requirement coverage | List available goals, preserved behavior, scope and acceptance; mark missing items unknown instead of inferring them from code |
 | Data flow | Flow matches description; no hidden side effects |
 | Data structures | Efficient definitions; no risky type conversions |
 | Framework integrity | Decorator/middleware state; no global state pollution |
@@ -59,4 +60,5 @@ The auditor stops and presents options: Fix / Accept / Investigate.
 | File | Purpose |
 | :--- | :--- |
 | `SKILL.md` | Protocol definition (loaded by Claude Code) |
+| `audit_claim_contract.md` | Compact claim lifecycle and audit-status boundaries |
 | `output_schema.json` | Verification depth schema |

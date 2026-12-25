@@ -18,7 +18,7 @@
 
 ## Code investigation
 
-Do not infer implementation from usage alone. Inspect the definitions, interfaces, inheritance, and callers that can change the current decision. Stop expanding when the task-relevant behavior is understood; identify unresolved assumptions instead of claiming that every dependency or type is known. The shared skill procedure is `skills/remy-plan/saturation_protocol.md`.
+Apply the shared code-task planning rules and `skills/remy-plan/saturation_protocol.md`: inspect definitions, interfaces, inheritance, callers and state relations that can change the decision; stop when task-relevant behavior is understood and record unresolved assumptions instead of claiming every dependency or type is known.
 
 ## Security analysis
 

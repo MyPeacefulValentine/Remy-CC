@@ -1,6 +1,6 @@
 ---
 name: remy-changelog
-description: Generate a temporary change log recording code modifications. Paired with /remy-audit: generate log, rewind AI context (preserving code changes), then run blind audit.
+description: Create a temporary audit input for independent review, separating confirmed decisions, proposals and performed checks.
 argument-hint: "[task_id] [status]"
 allowed-tools: Bash, Read, Write
 disable-model-invocation: true
@@ -8,8 +8,10 @@ disable-model-invocation: true
 
 # Change Log Generation Protocol
 
+The change log is a temporary audit input for `/remy-audit`, not a decision record that grants permission. Keep user-confirmed decisions, proposals, observed results and unverified premises distinct; do not call a proposal a consensus or a local check a completed verification.
+
 You must generate a change log file at `.claude/temp_log/_temp_{task_id}_{timestamp}.md`.
-All content MUST follow the loaded `language.md` directive.
+All content MUST follow the loaded `language.md` directive. Read `skills/remy-changelog/changelog_record_contract.md` before collecting context; it defines the compact record lifecycle and role invariants.
 
 ## External Files
 
@@ -28,7 +30,7 @@ All content MUST follow the loaded `language.md` directive.
 ## 1. Input Analysis
 - **Task ID**: $1
 - **Status**: $2
-- **Git State**: !`git diff --staged --stat` (summary) AND !`git diff --staged` (details)
+- **Git State**: inspect `git diff --cached --stat`, `git diff --cached`, `git diff --stat` and `git diff`; include staged and unstaged changes within the reported scope and describe their state separately. Staging is not completion evidence.
 
 ## 2. Context Dict Construction
 
@@ -77,6 +79,7 @@ You MUST adhere to the following 4 rules when writing the log:
 2.  **Negative Knowledge (Falsification)**: You MUST document *refuted* hypotheses and *failed* attempts. Explaining "why approach X failed" is as critical as "how approach Y succeeded".
 3.  **Style (Objective)**: Use formal, simple indicative sentences (`Subject` + `Verb` + `Object`). STRICTLY PROHIBIT unnecessary `Adjectives`, `Adverbs`, and `Metaphors`.
 4.  **Epistemic Humility**: DO NOT declare "Fixed" or "Solved" without empirical data (logs/tests). Use "Implemented" or "Attempted" for unverified changes.
+5.  **Semantic roles**: Record a confirmed user decision as a decision; label an unconfirmed choice as a proposal or unknown. `tests_passed` and `manual_checks` contain only checks actually performed in the reported scope, not planned checks.
 
 ## 5. Execution Rule
 - **No Adjectives**: Use "Implemented X", not "Successfully implemented X".

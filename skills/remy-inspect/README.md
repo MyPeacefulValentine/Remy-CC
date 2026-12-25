@@ -1,14 +1,14 @@
-# remy-inspect (Post-Modification Verification)
+# remy-inspect (Post-Modification Code Inspection)
 
-remy-inspect discovers existing tests, creates temporary tests for uncovered code, runs them, evaluates branch coverage, and audits assertion quality. It operates after code modification — complementary to TDD, which operates before implementation.
+remy-inspect inspects changed code for evidence-scoped defect candidates, acceptance gaps and test-quality risks. It may use existing tests or optional temporary probes to collect evidence, but it does not modify production code, create persistent tests or treat coverage as a correctness proof. Implementation findings go to `/remy-patch`.
 
 Supports multi-angle defect prediction and semantic test quality audit via parallel agents, inspired by the `/code-review` multi-perspective pattern.
 
 ## When to Use
 
-- After `/remy-patch`, before generating a changelog
-- When verifying that code changes are covered by tests
-- When assessing test quality for modified functions
+- After `/remy-patch`, when inspecting changed behavior before recording a changelog
+- When scanning modified code for defect candidates, state interactions or acceptance gaps
+- When assessing whether existing or temporary probe tests provide meaningful evidence
 
 ## Usage
 
@@ -44,19 +44,17 @@ Spawns parallel agents to independently analyze the changed code from different 
 
 Each agent outputs up to 6 structured failure scenarios. Results are merged, deduplicated, and sorted by priority. The scenario list drives targeted test generation in Phase 4.
 
-### Phase 4: Test Creation (Conditional)
+### Phase 4: Evidence Collection and Optional Temporary Probes
 
-For symbols with no existing test coverage — or when Phase 3 produced scenarios — generates temporary tests. When scenarios are available, tests target specific failure conditions with concrete inputs derived from prediction results.
+Creates a temporary probe only when a candidate needs an executable observation or the user explicitly requests one. Missing existing coverage alone does not require test generation. Probes test public interfaces, remain deterministic, use one assertion per behavior and are cleaned up after inspection.
 
-Test requirements: one assertion per behavior, public interface only, deterministic, no mocks unless external I/O.
+### Phase 5: Evidence and Finding Triage
 
-### Phase 5: Execution & Fix Loop
-
-Runs tests and triages failures. The triage decision tree determines whether a failure is a test defect or an implementation defect before attempting fixes. Tracks prediction accuracy: how many predicted scenarios were confirmed by actual test failures.
+Runs existing tests or permitted temporary probes and classifies observations as confirmed defect, not reproduced, test/setup issue, environment failure or inconclusive. It never edits production code; implementation findings are handed to `/remy-patch`. Candidate confirmations are observations, not calibrated prediction accuracy.
 
 ### Phase 6: Coverage Assessment
 
-Measures branch coverage of changed functions (via coverage tool or static analysis). Threshold: ≥ 80%. Below-threshold symbols trigger additional test creation.
+Measures branch coverage of changed functions when the tool is available or static analysis is useful. Coverage identifies unobserved paths; it is a diagnostic signal, not a correctness proof or an automatic requirement to create tests.
 
 ### Phase 7: Quality Audit (Two Layers)
 
@@ -76,13 +74,13 @@ Deletes all temporary test files created in Phase 4.
 
 ### Phase 9: Report
 
-Saves a structured report to `.claude/temp_inspect/report_{timestamp}.md` including prediction accuracy metrics, semantic audit findings, and the standard coverage/results summary.
+Saves a structured report to `.claude/temp_inspect/report_{timestamp}.md` including observed candidate confirmations, semantic audit findings, and the standard coverage/results summary.
 
 ## Configuration
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `POST_VERIFY_MAX_RETRIES` | `-1` (unlimited) | Maximum test-fix iterations. `-1` = no limit. |
+| `POST_VERIFY_MAX_RETRIES` | `-1` (unlimited) | Maximum probe/triage iterations. `-1` = no limit. |
 | `POST_VERIFY_EFFORT` | `medium` | Fallback effort level when not specified as argument. |
 
 ## File Structure
@@ -90,6 +88,7 @@ Saves a structured report to `.claude/temp_inspect/report_{timestamp}.md` includ
 | File / Directory | Purpose |
 | :--- | :--- |
 | `SKILL.md` | Protocol definition (loaded by Claude Code) |
+| `inspect_state_contract.md` | Inspection lifecycle and finding-state contract |
 | `frameworks.json` | Test framework detection rules (user-extensible) |
 | `anti_patterns.json` | Assertion anti-pattern rules (user-extensible) |
 | `prompts/` | Agent prompt templates for prediction and audit angles |

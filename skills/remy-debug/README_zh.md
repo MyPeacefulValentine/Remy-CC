@@ -1,6 +1,6 @@
 # remy-debug（Bug 诊断）
 
-remy-debug 通过结构化假设循环与熔断器追踪 Bug 根因。它生成诊断报告和与 `/remy-patch` 兼容的证据包，不修改源代码。
+remy-debug 通过有证据范围的结构化假设循环与熔断器分析 Bug 的故障机制，分别记录观察、假设、有范围的机制候选和建议，再生成与 `/remy-patch` 兼容的诊断报告和证据包。证据包不是权限或正确性证明。Skill 不修改源代码。
 
 ## 何时使用
 
@@ -31,12 +31,12 @@ remy-debug 通过结构化假设循环与熔断器追踪 Bug 根因。它生成�
 输出结构化报告到 `.claude/temp_debug/debug_{timestamp}.md`，包含：
 - 症状描述
 - 假设链及证据
-- 根因结论
+- 有范围的故障机制候选或未决问题
 - 修复建议（不执行修改）
 
 ### Phase 4: 证据包
 
-生成 `.claude/temp_task/task_*.json` 包，供 `/remy-patch` 执行修复。
+生成 `.claude/temp_task/task_*.json` 包；只有诊断支持写入且任务包 `mode` 为 `write` 时，才供 `/remy-patch` 执行修复。无结论诊断使用 `mode=investigate`。
 
 ### Phase 5: 强制停止
 
@@ -59,3 +59,7 @@ remy-debug 通过结构化假设循环与熔断器追踪 Bug 根因。它生成�
 - `文件:行号` 模式：视为位置引用
 - 其他文本：视为错误描述
 - `--since <ref>`：将回归分析范围限定为给定 git ref 之后的变更
+
+## 相关文件
+
+`debug_state_contract.md` 定义协议使用的诊断状态转换和任务包不变量。

@@ -1,6 +1,6 @@
 ---
 name: remy-debug
-description: Diagnose bugs via hypothesis loop with circuit breaker. Diagnosis only — produces evidence packets for /remy-patch without modifying code.
+description: Diagnose failure mechanisms with an evidence-scoped hypothesis loop. Produces investigate/write packets for /remy-patch without modifying code.
 allowed-tools: Read, Grep, Glob, Bash, PowerShell, Write, AskUserQuestion
 argument-hint: "[error_description | test_command | file:line] [--since <ref>]"
 disable-model-invocation: true
@@ -9,6 +9,10 @@ disable-model-invocation: true
 # Remy Debug Protocol
 
 Diagnosis-only debugging skill. Produces a structured diagnosis report and an evidence packet compatible with `/remy-patch`. Does NOT modify source code.
+
+## Semantic diagnosis boundary
+
+Keep the symptom, observation, hypothesis, failure-mechanism candidate, proposal and execution authorization separate. A confirmed observation does not by itself confirm causality; a supported mechanism candidate does not authorize a fix. Use `mode=investigate` whenever the mechanism or write scope remains inconclusive. The packet is evidence for `/remy-patch`, not permission or proof of correctness. Read `skills/remy-debug/debug_state_contract.md` when entering the hypothesis loop or generating a packet; it defines the compact state transitions and invariants.
 
 ## 0. Configuration
 

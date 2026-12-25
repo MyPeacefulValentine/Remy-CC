@@ -1,6 +1,6 @@
 ---
 name: remy-plan
-description: Plan code changes using task-scoped strategy, five-table audits and the existing evidence-packet workflow.
+description: Resolve goals, decisions and evidence before code changes; prepare a five-table audit and structured execution packet.
 allowed-tools: Read, Grep, Glob, Bash, Write
 argument-hint: "[plan_summary (optional)]"
 disable-model-invocation: true
@@ -13,6 +13,10 @@ This skill preserves visible pre-implementation checks: resolve user-owned decis
 ## Overview
 
 **Goal**: Resolve ambiguities that affect the proposed change and record remaining assumptions and risks. This skill produces a separate evidence packet; a request for native Plan mode does not invoke this workflow or authorize implementation.
+
+### Semantic roles and packet boundary
+
+Treat user goals and preserved contracts as requirements; `fixed_constraint` as a settled user decision; `rationale` as its evidence-supported reason; `assumptions` as unresolved premises; `analysis` as strategy and risk, not authority; `physical_changes` as proposed scope; and `verification_plan` as planned checks, not results. The packet is a structured handoff to `/remy-patch`, not permission or proof of correctness. Keep these roles in existing fields before considering a schema change. Read `skills/remy-plan/plan_patch_state_contract.md` when entering the planning gates or preparing the packet; it is the compact state model for this handoff.
 
 **Flow**:
 
@@ -77,15 +81,11 @@ After completing Phase 1.3, proceed to **Phase 2: Requirement Restatement Gate**
 
 ## Phase 2: Requirement Restatement Gate
 
-Validates that the saturated understanding matches the user's intent BEFORE any architectural decision is made. Phase 3 scans for implementation-level decision points; it cannot detect a wrong understanding of the goal itself — this gate can.
+Before deciding on an architecture, apply **Intent and intervention** in `rules/reasoning-and-decisions.md`, even when skipping restatement. Check the proposed means against the requested outcome and behavior to preserve. For example, periodic overwrite may protect against a crash but remove the ability to discard edits. Surface that consequence if relevant; do not replace an explicit overwrite requirement with recovery copies on your own.
 
 ### 2.1 Skip Predicate
 
-Skip this gate when the task text contains BOTH:
-*   (a) explicit target files or symbols, AND
-*   (b) verifiable acceptance criteria.
-
-An applicable prior approval may supply both conditions, but an error log or reproduction alone does not establish the intended result. Do not skip merely because the agent believes it understands. When skipping, emit the following declaration and name the actual request or approval covering the targets, acceptance, and boundaries:
+Skip restatement only when the request or applicable approval supplies explicit target files or symbols, verifiable acceptance criteria and clear boundaries, with no unresolved conflict about the goal. A reproduction alone is insufficient. When skipping, cite the covering request or approval and scope:
 ```
 Restatement skipped: spec-complete — <request/approval basis and scope>
 ```
@@ -94,9 +94,9 @@ Skipping without this declaration and basis is a protocol violation.
 ### 2.2 Restate
 
 Compose the restatement in the language selected by the loaded `language.md` directive, structured as three sections:
-*   **Goal**: what will be changed, in one or two sentences.
-*   **Motivation**: the reason actually expressed by the user or a cited requirement; if none is given, say it is unspecified instead of inferring a motive.
-*   **Out-of-scope**: what this task will NOT do.
+*   **Goal**: state the requested outcome and any required means. Distinguish examples from constraints. Name unresolved trade-offs without picking a side.
+*   **Motivation**: cite the stated reason or mark it unspecified. Keep inferred motives out of the confirmation; ask about the affected behavior in Phase 3 if needed.
+*   **Out-of-scope**: what this task will NOT do. Confirming the restatement neither settles open choices nor authorizes implementation.
 
 ### 2.3 Confirm
 
@@ -121,7 +121,7 @@ Execute the following loop until ambiguities that could change this proposal are
 
 Use the configured language. Optional notation such as `{修改边界：模块内｜契约要求：保持｜设计关注：状态与恢复}` combines independent attributes, not mutually exclusive grades. Bind it to a task or decision and explain the factual basis and limits. Keep the existing `scope_position` string field for this description; do not change the packet structure.
 
-**Observation Task Reference** (used by Phase 3.1 tagging and the Phase 3.3 Observation Gate):
+**Observation Task Reference** (used by the Phase 3.1 scan and Phase 3.2 fact checks):
 
 *   **Question types** — Use `[事实问题]` / `[Fact question]` for assertions that can be checked against code, documentation, runtime, or environment evidence. Use `[用户决定]` / `[User decision]` for choices the user owns. Split mixed items into factual investigation and the dependent user decision. Use the configured language's full labels, defined in `rules/reasoning-and-decisions.md`; evidence states and acquired-basis attributes are defined separately in `style.md`.
 *   **Investigation method** — Read-only inspection and experimental validation describe the current step, not different question types. Use the shared optional method attribute only when useful in a list; do not repeat it when the task table already has a method column. A temporary script is not automatically read-only or authorized. Experiments must fit the current mode, approval, and Phase 1.2 probe constraints.
@@ -155,40 +155,26 @@ Use the configured language's question labels in this grouped scan. Explain rele
 
 ### 3.2 Check
 
-Are there unresolved ambiguities?
-*   **NO**: Break loop and proceed to **Phase 4.1: Assumption Manifest & Scenario Probes**.
-*   **YES**: Continue to Phase 3.3.
+Apply the shared Question Gate before queuing questions. The five-category scan is not a questionnaire.
+
+*   **Facts**: Inspect permitted evidence first. If observation is infeasible, unauthorized, mode-prohibited, or inconclusive, state why, scope checked, partial results and what is missing. Keep dependent choices visible; a vote cannot verify a fact.
+*   **Implementation**: Record bounded choices and their limits without a vote. Mention relevant consequences directly. Neither a suggestion nor a warning creates a new requirement.
+*   **Route**: Go to 3.3 only for missing evidence the user can supply, needed authorization, or an unresolved user decision. If a blocker has no available resolution, report it and stop the affected proposal. Otherwise, when no questions or blockers remain, proceed to **Phase 4.1: Assumption Manifest & Scenario Probes**.
 
 ### 3.3 Ask
 
-Use `AskUserQuestion` to resolve *current layer* ambiguities.
-*   **Observation Gate**: Attempt the relevant permitted observations for factual items before asking. If observation is infeasible, unauthorized, mode-prohibited, or inconclusive, state the reason, inspected scope, partial evidence, and missing information. Ask only for the evidence or user decision needed to proceed; do not ask the user to confirm a technical fact as a preference. Keep unresolved facts and their dependent choices visible, and stop before emitting an executable plan if they still block the proposal. Already applicable user decisions are not asked again.
-*   **Multi-Question Batching**: Present all currently visible ambiguities that have NO dependency between them. If question B's options depend on question A's answer, present A first; present B in the next iteration after A is resolved.
-*   **Pagination Loop (Mandatory)**: `AskUserQuestion` accepts at most 4 questions per call (`questions: maxItems=4`). If the count of independent ambiguities in this iteration exceeds 4, you MUST iterate:
-    ```
-    queue = independent_ambiguities   # FIFO, order from the Scan output
-    while len(queue) > 0:
-        batch = queue[:4]
-        queue = queue[4:]
-        AskUserQuestion(batch)
-    ```
-    Exiting Phase 3.3 while `queue` is non-empty is a protocol violation.
-*   **Language**: Follow the loaded `language.md` directive.
-*   **Format**: Short header, reasonable options.
-*   **Recommendation**: For a user decision with actual alternatives, include one recommended option with `（推荐）` and a one-sentence reason. A request for missing factual evidence does not require a recommended answer; do not invent facts to fill an option.
+*   **Batching**: Use `AskUserQuestion` in the configured language for up to four independent questions in scan order. Resolve prerequisites before dependent choices. After each batch run 3.4 and rescan, carrying unanswered items until resolved or no longer relevant. Do not re-ask settled choices.
+*   **Question**: Follow **Explaining choices** in `rules/communication.md`. Put the consequence and remaining decision in the question itself, e.g. “Should closing without saving still discard edits?” rather than “Which persistence mechanism?” Do not bundle a preference with execution approval.
+*   **Recommendation**: Mark an option as recommended with a brief reason only when established priorities or constraints favor it. For an unknown preference, explain when each viable outcome fits without a default. Do not recommend an answer to a factual question.
 *   **Task Attributes (MUST)**: For each candidate proposing a code change, state its actual modification boundary and contract obligations using the **Task Attribute Reference**. Optional braces may summarize them; do not duplicate a table column or use an attribute as authorization.
 *   **Prohibited Pattern Cross-Check (MUST)**: Before recommending an option, check symptom-only fixes, unsupported special cases, and unnecessary abstractions using `output-styles/system-architect.md` §2.3. Justify a boundary guard or internal change from the actual responsibility owner, source availability, and approved contract rather than preferring one code location by its label.
 *   **Planned-Evolution Cross-Check (MUST)**: Before marking an option as recommended, check whether an authoritative written plan registers a follow-up need that the current decision touches. If it does, an option that reserves the seam the plan names (interface, parameter, data shape) MAY be recommended over the minimal-change alternative, and its 1-sentence reason MUST cite the plan anchor. Futures not registered in a plan remain governed by YAGNI (see the approved-follow-up interface guidance in `output-styles/system-architect.md` §2.2).
-*   **Task-Driven Recommendation (MUST)**: Exclude options that violate the goal, hard constraints, or necessary responsibilities before comparing compatibility, correction cost, complexity, failure behavior, and change volume where relevant. Do not default to the smallest diff or to redesign. Analyze state transitions, owners, concurrency, persistence and recovery when affected behavior requires it, even inside one module; do not invent alternatives or state machines for settled mechanical work. Unknowns affecting the recommendation require observation or a conditional proposal, not a default downgrade. Record the strategy and bounded implementation freedom in Table 1 and the existing handoff text fields. The Planned-Evolution Cross-Check still applies, but coordination needed by the current goal requires no separate future plan.
+*   **Task-Driven Recommendation (MUST)**: Apply the shared code-task planning core to feasibility, alternatives, costs and recovery. If a missing fact could reverse the recommendation, investigate or state the condition; an unresolved blocker still prevents handoff. Record the strategy, source of each user decision and bounded implementation freedom in Table 1 and existing handoff text fields. Do not promote a suggestion to a constraint. The Planned-Evolution Cross-Check still applies, but coordination needed by the current goal requires no separate future plan.
 
-### 3.4 Saturate (Again) — ACTION REQUIRED
+### 3.4 Recheck the decision
 
-*   **Trigger**: Immediately upon receiving the user's choice.
-*   **Mandate**: You **MUST** invoke `Grep`/`Glob` targeting the specific keywords of the choice (e.g., if user selected "Redis", grep for "redis", "cache", "sentinel").
-*   **Read**: Inspect newly discovered definitions or configuration only when they can change the selected option; record other unknowns without expanding scope.
-*   **Cross-Constraint Validation**: Compare the newly locked decision against ALL previously locked decisions. If a logical contradiction exists (e.g., "use Redis" vs. prior "no new runtime dependencies"), record both requirements and re-present the conflict in the next loop iteration. A newer choice does not by itself invalidate a prior hard constraint; resolve which requirement the user intends to revise before continuing.
-*   **Observation Task (Optional)**: If the chosen option involves a verifiable technical claim (e.g., "library X supports feature Y"), an observation task (per `output-styles/system-architect.md` §4.1) may be used here to confirm feasibility before proceeding.
-*   **Blocker**: Do NOT proceed to **Phase 3.5** until these new tool outputs are visible in the context AND no contradictions remain unresolved.
+*   **Cross-Constraint Validation**: After each batch, check the answers against one another and all prior decisions. A newer choice does not override a hard constraint. Carry both sides of a conflict into the next scan and resolve which requirement may change before relying on the choice.
+*   **Evidence**: Reuse current evidence that still covers the choice. For changed premises or gaps, inspect the relevant definitions, consumers or configuration under Phase 1 limits. A keyword match alone does not establish feasibility. Carry unresolved facts and dependent decisions into the next scan; do not widen an investigation for unrelated unknowns.
 
 ### 3.5 Repeat
 
@@ -222,7 +208,7 @@ This step checks implicit assumptions that could change the proposal. `_manifest
     - If observation is unavailable, unauthorized, mode-prohibited, or inconclusive, retain `[?]` or the supported `[~]`. Record why, partial results, missing evidence, and whether the gap blocks this proposal. Route it to step 3 rather than dropping it.
     - Route user choices to step 3 without trying to prove a preference.
 
-3.  **Scenario & Present**: Present remaining user decisions with concrete behavioral scenarios. Offer the proposed behavior and a meaningful alternative; do not re-ask choices already covered by applicable approval. For factual gaps, ask only for missing evidence or the authorization/scope decision needed to proceed, not for confirmation that an unverified assertion is true. Accepting a planning assumption does not change its evidence state.
+3.  **Scenario & Present**: Apply the same routing and recommendation criteria as 3.2–3.3. Contrast viable outcomes in a concrete scenario; do not invent an alternative or reopen a settled preference. Ask for missing evidence or authorization when needed, not confirmation of a technical assertion. Accepting a planning assumption does not change its evidence state.
 
     Ask dependencies before dependents, and preserve manifest order among independent items; do not sort evidence states as confidence scores. Use at most 4 independent questions per `AskUserQuestion` call, merge answers, and recompute the remaining queue before the next batch. Do not exit while an actionable question remains queued.
 
@@ -292,7 +278,7 @@ Targets newly-created executable code: a new function or module without a curren
 ## Phase 5: Analysis Output
 
 **Audit Ethos**:
-*   **Be Harsh (Devil's Advocate)**: The goal is to find problems, not to validate the plan.
+*   **Challenge the proposal**: Check the selected approach against the original goal, preserved behavior and failure cases, not just earlier decisions. Look for unsupported premises, avoidable maintenance and conditions that would reverse the recommendation. Report concrete conflicts through the existing gates; do not manufacture objections.
 *   **No Code Generation**: This step is pure analysis. Do not write implementation code here.
 
 **CRITICAL CONSTRAINT**: You DO NOT have the output schema until Phase 5.1. Load it there.

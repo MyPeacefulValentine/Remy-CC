@@ -104,6 +104,71 @@ def test_plan_routes_facts_choices_and_carried_blockers():
         assert obsolete not in plan
 
 
+def test_project_entry_keeps_investigation_and_security_boundaries():
+    claude = text("CLAUDE.md")
+    for clause in ("shared code-task planning rules", "saturation_protocol.md",
+                   "definitions, interfaces, inheritance, callers", "state relations",
+                   "unresolved assumptions", "## Security analysis", "do not improve or augment malware"):
+        assert clause.lower() in claude.lower()
+
+
+def test_planning_description_matches_registration():
+    skill = text("skills/remy-plan/SKILL.md").split("---", 2)[1]
+    descriptions = json.loads(text("skills/skill_descriptions.json"))["remy-plan"]
+    assert f"description: {descriptions['en']}" in skill.splitlines()
+    banner = json.loads(text("hooks/tree_system/banner_data.json"))
+    entries = [item for item in banner["skills"] if item.get("name") == "/remy-plan"]
+    assert len(entries) == 1
+    for lang, suffix in (("zh-CN", "zh"), ("en", "en")):
+        assert descriptions[lang].strip() and entries[0][f"desc_{suffix}"].strip()
+        assert entries[0][f"timing_{suffix}"].strip()
+
+
+def test_planning_separates_user_intent_advice_and_authorization():
+    rule = text("rules/reasoning-and-decisions.md").split("## Question Gate", 1)[0]
+    for clause in ("do not turn an example into a requirement", "do not silently substitute",
+                   "unknown preference", "without repeated persuasion", "not authorization to act"):
+        assert clause in rule.lower()
+    communication = text("rules/communication.md").split("## Explaining choices", 1)[1].split("## Presentation", 1)[0]
+    assert "difference the user will experience" in communication
+    assert "conditional advice without marking a winner" in communication
+    plan = text("skills/remy-plan/SKILL.md")
+    intent = plan.split("## Phase 2:", 1)[1].split("## Phase 3:", 1)[0]
+    assert intent.index("even when skipping restatement") < intent.index("### 2.1")
+    assert "Keep inferred motives out of the confirmation" in intent
+    for language, boundary in (("en", "unaccepted suggestion"), ("zh", "未采纳的建议")):
+        first_table = text(f"skills/remy-plan/audit_template_{language}.md").split("### 🧪", 1)[0]
+        assert boundary in first_table
+
+
+def test_planning_filters_questions_and_rechecks_changed_premises():
+    plan = text("skills/remy-plan/SKILL.md")
+    questions = plan.split("### 3.2 Check", 1)[1].split("### 3.4", 1)[0]
+    for clause in ("without a vote", "missing evidence the user can supply",
+                   "Resolve prerequisites", "carrying unanswered items", "without a default",
+                   "Do not bundle a preference with execution approval"):
+        assert clause in questions
+    assert "include one recommended option" not in plan
+    recheck = plan.split("### 3.4", 1)[1].split("### 3.5", 1)[0]
+    assert "MUST** invoke `Grep`/`Glob`" not in recheck
+    for clause in ("all prior decisions", "Reuse current evidence", "changed premises or gaps",
+                   "Carry unresolved facts"):
+        assert clause in recheck
+    manifest = plan.split("### 4.1", 1)[1].split("### 4.2", 1)[0]
+    assert "same routing and recommendation criteria" in manifest
+
+
+def test_collaboration_cases_pair_contrasting_expectations_without_claiming_results():
+    cases = text("docs/PROMPT_BEHAVIOR_CASES.md").split("## 需求与取舍", 1)[1].split("\n## ", 1)[0]
+    assert "未执行模型对照" in cases
+    rows = [line.strip("|").split("|") for line in cases.splitlines() if line.startswith("|")][2:]
+    for topic in ("按钮", "丢失", "知情", "笔记", "缓存", "保存路径"):
+        assert any(topic in row[0] for row in rows)
+    for row in rows:
+        assert len(row) == 4 and all(cell.strip() for cell in row)
+        assert row[1].strip() != row[2].strip()
+
+
 def test_debug_distinguishes_observations_and_explanations():
     debug = text("skills/remy-debug/SKILL.md")
     for marker in ("[✓]", "[~]", "[?]", "[×]"):
@@ -348,6 +413,47 @@ def test_original_packet_envelope_and_producer_activation_remain():
     assert not (ROOT / "skills/remy-plan/planning_contract.py").exists()
 
 
+def test_patch_without_packet_stays_authorized_and_decision_bounded():
+    patch = text("skills/remy-patch/SKILL.md")
+    for clause in ("within the user-approved request and native permissions",
+                   "absence of a packet does not widen scope",
+                   "new contract, ownership, migration, external effect or acceptance decision",
+                   "stop and resolve it before editing"):
+        assert clause in patch
+    for path, clauses in {
+        "skills/remy-patch/README.md": ("bounded by the user-approved request", "absence of a packet does not widen scope"),
+        "skills/remy-patch/README_zh.md": ("仍受用户批准范围和原生权限约束", "不能因缺少任务包而扩大范围"),
+    }.items():
+        content = text(path)
+        for clause in clauses:
+            assert clause in content
+    assert "free-form discovery mode" not in text("skills/remy-patch/README.md")
+    assert "自由发现模式" not in text("skills/remy-patch/README_zh.md")
+
+
+def test_plan_patch_packet_roles_and_execution_boundary():
+    plan = text("skills/remy-plan/SKILL.md")
+    patch = text("skills/remy-patch/SKILL.md")
+    state = text("skills/remy-plan/plan_patch_state_contract.md")
+    assert "requirements_confirmed" in state and "ready_to_edit" in state
+    assert "H1" in state and "H2" in state and "H3" in state
+    assert "not permission" in state and "completed_with_scope" in state
+    for field in ("fixed_constraint", "rationale", "assumptions", "analysis",
+                  "physical_changes", "verification_plan"):
+        assert field in plan
+    for clause in ("primary execution path", "execution constraint and evidence carrier",
+                   "not permission", "correctness proof", "target-scoped authorization list"):
+        assert clause.lower() in patch.lower()
+    for path, authority_word in (("skills/remy-patch/README.md", "permission"),
+                                 ("skills/remy-patch/README_zh.md", "权限")):
+        content = text(path).lower()
+        assert "packet" in content and authority_word.lower() in content
+    for path, proof_word in (("skills/remy-plan/README.md", "proof"),
+                             ("skills/remy-plan/README_zh.md", "证明")):
+        content = text(path).lower()
+        assert "packet" in content and proof_word.lower() in content
+
+
 def test_recovery_material_behavior_logs_and_cause_specific_interrupts():
     patch = text("skills/remy-patch/SKILL.md")
     for clause in ("_rollback_cache[file_path]", "full original content", "concurrent changes",
@@ -357,6 +463,111 @@ def test_recovery_material_behavior_logs_and_cause_specific_interrupts():
     assert "or referenced `evidence[].path`" not in patch
     assert "proceed despite the violation" not in patch
     assert "why incremental change is impossible" not in patch
+
+
+def test_milestone_covers_worktree_and_keeps_history_separate_from_current_guides():
+    skill = text("skills/remy-milestone/SKILL.md")
+    for clause in ("git status", "git log", "git diff --cached", "git diff",
+                   "staged and unstaged", "staging as evidence", "updates to current guides replace superseded content"):
+        assert clause.lower() in skill.lower()
+    for path, clauses in {
+        "skills/remy-milestone/README.md": ("current working-tree state", "diagnostic process and evidence"),
+        "skills/remy-milestone/README_zh.md": ("当前工作树状态", "诊断过程及证据"),
+    }.items():
+        content = text(path)
+        for clause in clauses:
+            assert clause in content
+    assert "root cause analysis" not in text("skills/remy-milestone/README.md").lower()
+    assert "根因分析" not in text("skills/remy-milestone/README_zh.md")
+
+
+def test_debug_reports_scoped_mechanisms_and_keeps_inconclusive_packets_read_only():
+    skill = text("skills/remy-debug/SKILL.md")
+    for clause in ("evidence-scoped hypothesis loop", "Failure Mechanism Candidate",
+                   "verified observation does not by itself verify its causal explanation",
+                   "diagnosis as `inconclusive`", '"mode": "investigate"'):
+        assert clause in skill
+    for path, clauses in {
+        "skills/remy-debug/README.md": ("failure mechanism", "scoped failure-mechanism candidate", "mode=investigate"),
+        "skills/remy-debug/README_zh.md": ("故障机制", "有范围的故障机制候选", "mode=investigate"),
+    }.items():
+        content = text(path)
+        for clause in clauses:
+            assert clause in content
+    assert "root cause" not in text("skills/remy-debug/README.md").lower()
+    assert "根因" not in text("skills/remy-debug/README_zh.md")
+
+
+def test_first_batch_skills_separate_history_audit_and_diagnosis_roles():
+    debug = text("skills/remy-debug/SKILL.md").lower()
+    changelog = text("skills/remy-changelog/SKILL.md").lower()
+    audit = text("skills/remy-audit/SKILL.md").lower()
+    milestone = text("skills/remy-milestone/SKILL.md").lower()
+    contracts = {
+        "skills/remy-debug/debug_state_contract.md": debug,
+        "skills/remy-audit/audit_claim_contract.md": audit,
+        "skills/remy-changelog/changelog_record_contract.md": changelog,
+        "skills/remy-milestone/milestone_history_contract.md": milestone,
+    }
+    for path, skill in contracts.items():
+        assert path.split("/")[-1] in skill
+        assert text(path)
+    assert "not permission" in debug and "mode=investigate" in debug
+    assert "temporary audit input" in changelog and "confirmed user decision" in changelog
+    assert "static audit scope" in audit and "runtime correctness" in audit
+    assert "historical evidence" in milestone and "current requirement" in milestone
+    assert "authorization" in milestone and "before /compact" in milestone
+    assert "only when a handoff" in milestone
+
+
+def test_inspect_distinguishes_candidates_findings_and_production_fixes():
+    skill = text("skills/remy-inspect/SKILL.md")
+    contract = text("skills/remy-inspect/inspect_state_contract.md")
+    for clause in ("evidence-scoped defect candidates", "optional temporary-probe observations",
+                   "does not modify production code", "implementation fixes go to `/remy-patch`",
+                   "Coverage and passing tests are signals"):
+        assert clause.lower() in skill.lower()
+    for clause in ("scope_snapshot", "scenarios_adjudicated", "confirmed_defect",
+                   "test_or_setup_issue", "inconclusive", "coverage is a diagnostic signal"):
+        assert clause.lower() in contract.lower()
+    for path, clauses in {
+        "skills/remy-inspect/README.md": ("evidence-scoped defect candidates", "candidate confirmations are observations", "not calibrated prediction accuracy"),
+        "skills/remy-inspect/README_zh.md": ("有证据范围缺陷候选", "预判确认数量是观察结果", "不是经过校准的预测准确率"),
+        "skills/remy-inspect/templates/report.md.j2": ("Observed candidate confirmations", "not a calibrated accuracy score"),
+        "skills/remy-inspect/render.py": ("Observed candidate confirmations", "not a calibrated accuracy score"),
+    }.items():
+        content = text(path).lower()
+        for clause in clauses:
+            assert clause.lower() in content
+    assert "until all tests pass" not in skill.lower()
+    assert "apply fix (edit tool)" not in skill.lower()
+
+
+def test_audit_uses_available_intent_sources_and_checks_requirement_coverage():
+    skill = text("skills/remy-audit/SKILL.md")
+    for clause in ("Independent Code Auditor", "intent sources", "task packet's plan and analysis",
+                   "preserved behaviors", "acceptance", "mark", "unknown", "Do not infer intent"):
+        assert clause.lower() in skill.lower()
+    dimensions_section = skill.split("## 2. Verification Dimensions", 1)[1].split("## 3. Analysis Output", 1)[0]
+    dimensions = re.findall(r"^([1-9])\.  ", dimensions_section, re.MULTILINE)
+    assert dimensions == [str(number) for number in range(1, 10)]
+    for path, clauses in {
+        "skills/remy-audit/README.md": ("available initial plan", "preserved behavior", "acceptance", "without inferring missing requirements"),
+        "skills/remy-audit/README_zh.md": ("可取得的初始计划", "保留行为", "验收条件", "不从当前实现反推"),
+    }.items():
+        content = text(path)
+        for clause in clauses:
+            assert clause in content
+    assert "adversarial auditor" not in skill.lower()
+
+
+def test_testgen_has_explicit_purpose_oracle_and_failure_contract():
+    skill = text("skills/remy-testgen/SKILL.md").lower()
+    contract = text("skills/remy-testgen/testgen_state_contract.md").lower()
+    for clause in ("characterization", "conformance", "tdd", "oracle", "implementation changes are the responsibility of `/remy-patch`"):
+        assert clause in skill
+    for clause in ("purpose_declared", "test_context_mapped", "missing_behavior_red", "test_defect", "environment_failure", "coverage is a selection signal"):
+        assert clause in contract
 
 
 def test_testgen_prompts_receive_requirements_without_new_output_fields():

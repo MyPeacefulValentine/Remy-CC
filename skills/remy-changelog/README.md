@@ -1,17 +1,18 @@
 # remy-changelog (Change Log Generation)
 
-remy-changelog generates a structured changelog recording modifications, Q&A decisions, and systemic impact. The changelog serves as an audit source for `/remy-audit` and a context preservation mechanism for `/rewind`.
+remy-changelog generates a temporary structured audit input recording modifications, confirmed decisions, proposals, systemic impact and performed checks. The changelog serves as an audit source for `/remy-audit`; it does not grant permission or prove that a change is correct.
 
 ## When to Use
 
-- After each code modification, to record what changed and why
+- When an independent audit or cross-context handoff needs a temporary change record
 - Before running `/remy-audit`, which requires a changelog as input
+- Do not treat it as a required step for every small modification
 
 ## Workflow
 
 ### Phase 1: Input Analysis
 
-Reads `git diff --staged` to capture the current changeset (summary and details).
+Inspects both `git diff --cached` and `git diff` to capture the reported changeset. Staged and unstaged state are recorded separately; staging does not prove completion.
 
 ### Phase 2: Context Construction
 
@@ -43,6 +44,7 @@ Changelogs are saved as `.claude/temp_log/_temp_{task_id}_{timestamp}.md`. Langu
 | File | Purpose |
 | :--- | :--- |
 | `SKILL.md` | Protocol definition (loaded by Claude Code) |
+| `changelog_record_contract.md` | Compact record lifecycle and role invariants |
 | `output_schema.json` | Context dict structure definition |
 | `render.py` | Template rendering helper (Jinja2 with fallback) |
 | `templates/changelog.md.j2` | Jinja2 template for changelog output |

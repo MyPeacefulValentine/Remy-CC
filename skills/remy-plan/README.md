@@ -1,6 +1,6 @@
 # remy-plan (Architecture Pre-Review)
 
-remy-plan is a **zero-code** architecture audit protocol. It forces the AI to complete thorough ambiguity elimination, invariant definition, and logic simulation before writing any implementation code. The core principle is **"Decide first, code later."**
+remy-plan is a **zero-code** architecture audit protocol. It resolves user decisions, records evidence and assumptions, and prepares a structured handoff for the constrained execution stage. Its fields distinguish requirements, settled constraints, strategy, unresolved premises, proposed changes and planned checks; the packet is not permission or proof of correctness. The core principle is **"Decide first, code later."**
 
 ## Core Workflow
 
@@ -17,13 +17,15 @@ A **reuse scan** is performed: for any planned new function or utility, the proj
 
 ### Phase 2: Requirement Restatement Gate
 
-The visible checkpoint remains. Explicit targets, verifiable acceptance and task boundaries must be complete, either in the request or an applicable approval, before skipping with `Restatement skipped: spec-complete` and its basis. An error log alone is not enough. Otherwise **Goal / expressed Motivation / Out-of-scope** is embedded in a two-option `AskUserQuestion`; do not invent a motive. Deviations are merged and the restatement loops until confirmed.
+Check whether the suggested approach serves the stated goal and preserves required behavior. For example, overwriting a file every 30 seconds may prevent users from discarding edits. Flag the conflict; do not silently switch to recovery copies.
+
+Skip only the restatement when targets, verifiable acceptance and scope are clear and the goal is not in conflict. Emit `Restatement skipped: spec-complete` with the covering request or approval. An error log alone is insufficient. Otherwise confirm **Goal / expressed Motivation / Out-of-scope** in a two-option `AskUserQuestion`, incorporating corrections until confirmed. A possible motive can guide investigation but is not part of the confirmed request.
 
 ### Phase 3: Ambiguity Elimination Loop
 
-The mandatory five-category checklist remains: Interface Contract, Resource & Dependency, Behavioral Boundary, Execution Order and Change Boundary. Each is addressed or marked N/A. User-owned alternatives are asked with a recommendation and its basis; dependent questions remain sequential. Recommendations follow goals, hard constraints, responsibility and actual decision coupling, not Implementation/Architectural grades or a default smallest diff. Optional `{field: value｜field: value}` annotations describe task attributes in the existing text fields.
+Check Interface Contract, Resource & Dependency, Behavioral Boundary, Execution Order and Change Boundary; mark inapplicable items N/A. Investigate facts first and handle implementation details within agreed bounds. Report consequences without soliciting a vote. Ask about outcomes that require a choice, such as “Must closing the document still let you discard edits?” Recommend with reasons when requirements favor an option. If priorities are unknown, explain when each option fits without picking a winner.
 
-After an answer, related code is searched and **cross-constraint validation** checks prior decisions. A contradiction is re-presented without silently invalidating a prior hard requirement. User decisions must be settled; implementation details may remain within explicit bounds that preserve the agreed behavior.
+After each batch, check prior constraints and resolve decisions before their dependents. Investigate changed premises or gaps rather than repeating searches for every answer. Surface conflicts instead of silently overriding hard requirements. Unresolved user decisions block executable handoff.
 
 ### Phase 4.1: Assumption Manifest & Scenario Probes
 
@@ -95,13 +97,14 @@ Without an evidence packet, `/remy-patch` still follows the user-approved scope 
 ## Prohibitions
 
 - **No code generation**: The AI is strictly forbidden from generating or modifying any implementation code during this phase.
-- **No assumptions**: The AI must not assume user intent; confirmation via questions is required.
+- **No implied decisions**: Inferences, suggestions and awareness of consequences are not user decisions or permission to execute.
 
 ## Related Files
 
 | File | Purpose |
 | :--- | :--- |
 | `SKILL.md` | Full protocol definition (loaded by Claude Code) |
+| `plan_patch_state_contract.md` | Compact Plan → Patch state and stop contract |
 | `audit_template_zh.md` / `audit_template_en.md` | Markdown table templates, language-selected via `REMY_LANG` (loaded dynamically during audit) |
 | `output_schema.json` | JSON schema for verification depth |
 | `../remy-index/impact.py` | BFS impact radius script (invoked in Phase 1.2 step (1)) |

@@ -1,21 +1,23 @@
 ---
 name: remy-inspect
-description: Discover and run tests after code modification. Supports multi-angle defect prediction and coverage analysis. Recommended after large-scale edits or accumulated working tree changes.
+description: Inspect modified code for evidence-scoped defect candidates, triage findings and acceptance gaps; temporary probes are optional and production fixes go to /remy-patch.
 allowed-tools: Read, Edit, Write, Grep, Glob, Bash, AskUserQuestion, Agent
 argument-hint: "[low|medium|high] [target_files or changed_functions (optional)]"
 disable-model-invocation: true
 ---
 
-# Post-Verify Protocol
+# Code Inspection Protocol
 
-Post-implementation verification skill. Discovers existing tests, creates temporary tests when none exist, runs them, evaluates coverage and assertion quality, and drives a fix loop until all tests pass.
+Post-implementation inspection skill. It maps the change set, identifies evidence-scoped defect candidates, collects source or optional temporary-probe observations, triages findings and reports acceptance gaps. It does not modify production code; implementation fixes go to `/remy-patch`. Coverage and passing tests are signals, not correctness proofs.
+
+Read `skills/remy-inspect/inspect_state_contract.md` before scope identification; it defines the inspection lifecycle, finding states and stop invariants.
 
 Supports three effort levels for multi-angle analysis:
 - **low**: Skip prediction/semantic audit; direct test discovery and execution (fastest).
 - **medium** (default): 2 prediction angles + 1 semantic audit angle (3 parallel agents).
 - **high**: 3 prediction angles + 3 semantic audit angles (6 parallel agents).
 
-**Relationship to TDD**: TDD operates *before* implementation (RED→GREEN→REFACTOR). This skill operates *after* implementation to verify completed changes. They are complementary, not overlapping.
+**Relationship to TDD**: TDD operates *before* implementation (RED→GREEN→REFACTOR). This skill operates *after* implementation to inspect changed behavior. It may use temporary tests as evidence probes, but it does not create persistent tests or implement production fixes.
 
 ## External Files
 
@@ -23,6 +25,7 @@ Supports three effort levels for multi-angle analysis:
 
 | File | Purpose |
 | :--- | :--- |
+| `skills/remy-inspect/inspect_state_contract.md` | Inspection lifecycle, finding states and stop invariants. |
 | `skills/remy-inspect/frameworks.json` | Test framework detection rules (Phase 2). User-extensible. |
 | `skills/remy-inspect/anti_patterns.json` | Assertion anti-pattern detection rules (Phase 7.1). User-extensible. |
 | `skills/remy-inspect/schemas/prediction_scenario.json` | Output schema for defect prediction agents (Phase 3). |
@@ -48,7 +51,7 @@ Supports three effort levels for multi-angle analysis:
 
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
-| `POST_VERIFY_MAX_RETRIES` | `-1` (unlimited) | Maximum test-fix iterations. `-1` = no limit. Positive integer = hard cap. |
+| `POST_VERIFY_MAX_RETRIES` | `-1` (unlimited) | Maximum probe/triage iterations. `-1` = no limit. Positive integer = hard cap. |
 | `POST_VERIFY_EFFORT` | `medium` | Fallback effort level when not specified as argument. |
 | `TEST_COVERAGE_THRESHOLD` | `80` | Branch coverage percentage target. Shared with `/remy-testgen`. |
 
@@ -120,7 +123,7 @@ For each item in `change_set`:
 
 **Trigger**: effort level is `medium` or `high`. Skip entirely when effort is `low`.
 
-**Goal**: Use parallel agents to identify failure scenarios from multiple independent perspectives, driving targeted test generation in Phase 4.
+**Goal**: Use parallel agents to identify evidence-scoped failure candidates from multiple perspectives. Candidates drive investigation or optional temporary probes; they are not findings and do not require test generation.
 
 ### 3.1 Context Preparation
 
@@ -158,6 +161,8 @@ Launch all agents **in parallel** (single message, multiple Agent tool calls).
 4. **Sort**: Order by priority (high → medium → low).
 5. **Record**: Store as `scenario_list` for Phase 4 consumption.
 
+Prediction scenarios are candidates for investigation, not confirmed defects. Priority controls test order; evidence comes from the generated test result or an independent source observation.
+
 **Output**: Print the merged scenario list as a table:
 
 | # | Symbol | Category | Scenario | Priority |
@@ -165,15 +170,18 @@ Launch all agents **in parallel** (single message, multiple Agent tool calls).
 
 ---
 
-## Phase 4: Test Creation (Conditional)
+## Phase 4: Evidence Collection and Optional Temporary Probes
 
-**Trigger**: Any symbol in `change_set` has no existing test coverage, OR `scenario_list` is non-empty.
+**Trigger**: A candidate needs an executable observation, or the user explicitly requests temporary probe tests. Lack of existing coverage alone does not require test generation.
 
-### 4.1 Scenario-Driven Generation (when scenario_list available)
+Temporary probes are not persistent project tests. Their expected behavior must come from an inspected contract or be labeled as an investigation assumption.
 
-When Phase 3 produced scenarios:
-1. For each scenario in `scenario_list`, generate a test targeting that specific failure condition.
-2. Test naming: `test_{symbol}_{category_short}_{scenario_slug}`
+### 4.1 Scenario-Driven Probes (when scenario_list available)
+
+When Phase 3 produced scenarios and an executable observation is useful:
+1. Select only scenarios whose premise can be distinguished by a permitted probe.
+2. For each selected scenario, generate a temporary probe targeting that specific condition.
+3. Test naming: `test_{symbol}_{category_short}_{scenario_slug}`
    - `category_short`: `boundary`, `errpath`, `state`
    - `scenario_slug`: 2-3 word kebab-case summary
 3. Use `trigger_input` as the test's input setup.
@@ -263,7 +271,7 @@ Example: `test_load_policy_missing_env_var_returns_always`
 
 ### 5.2 Failure Triage (Critical)
 
-When a test fails, determine the fault location **before** attempting any fix. Do NOT default to blaming the implementation.
+When a probe or existing test fails, determine the fault location **before** classifying a finding. Do NOT default to blaming the implementation. `remy-inspect` does not edit production code; implementation fixes are handed to `/remy-patch`.
 
 **Triage decision tree:**
 
@@ -281,34 +289,29 @@ Test fails
 └─ Implementation defect. Fix the code.
 ```
 
-**Rule**: When triage is ambiguous, report both hypotheses to the user via `AskUserQuestion` and let them decide. Do NOT guess.
+**Rule**: When triage is ambiguous, preserve both hypotheses and report the finding as `inconclusive` via `AskUserQuestion`; do NOT guess or edit production code.
 
-### 5.3 Prediction Accuracy Tracking
+### 5.3 Prediction Candidate Outcome Tracking
 
-When `scenario_list` exists: for each scenario-driven test that fails (revealing a real implementation issue), increment `prediction_confirmed` counter. This feeds into Phase 9 accuracy metrics.
+When `scenario_list` exists: for each scenario-driven test that fails and is independently triaged as an implementation defect, increment the `prediction_confirmed` counter. Report this as observed candidate confirmation, not as model accuracy; passing or unexecuted scenarios do not establish that no defect exists.
 
-### 5.4 Fix Loop
+### 5.4 Probe and triage loop
 
 ```
 iteration = 0
-max_retries = POST_VERIFY_MAX_RETRIES (from env, default -1)
+max_retries = POST_VERIFY_MAX_RETRIES (from env, default -1)  # probe/triage budget
 
 LOOP:
   IF max_retries >= 0 AND iteration >= max_retries:
-      HALT. Report: "Reached maximum retry limit ({max_retries}). {N} tests still failing."
-      EXIT with failure summary.
+      HALT. Report the remaining findings and missing evidence.
+      EXIT with the current inspection summary.
 
-  1. Triage failure (Section 5.2).
-  2. Propose fix via AskUserQuestion:
-     - Show: failing test name, error message, triage conclusion (test defect vs. code defect).
-     - Options: "Apply fix" / "Skip this failure" / "Abort verification".
-  3. IF user approves:
-     - Apply fix (Edit tool).
-     - Re-run tests.
-     - IF all pass → break LOOP.
-     - ELSE → iteration += 1, continue LOOP.
-  4. IF user skips → continue to next failure.
-  5. IF user aborts → EXIT immediately, skip to Phase 8 cleanup.
+  1. Triage the observation (Section 5.2).
+  2. If the test or probe is defective, ask whether to repair the temporary probe and rerun it.
+  3. If the implementation appears defective, record a finding and hand the proposed scope to `/remy-patch`; do not Edit production code here.
+  4. If evidence remains insufficient, keep the finding `inconclusive` and state the next permitted observation.
+  5. If the user skips or aborts, preserve the finding and continue to cleanup/report as applicable.
+  6. Increment `iteration` only when a new permitted probe adds evidence; otherwise stop.
 ```
 
 ---
@@ -320,8 +323,8 @@ LOOP:
 ### 6.1 Branch Coverage Measurement
 
 1. **If coverage tool available**: Use the `coverage_command` from `frameworks.json` (e.g., `pytest --cov={module} --cov-branch --cov-report=term-missing`).
-2. **If coverage tool unavailable**: Perform static analysis — enumerate branches (if/elif/else, try/except, ternary, loop conditions) in changed functions and check whether tests exercise both sides.
-3. **Threshold**: Branch coverage of changed functions/classes >= `TEST_COVERAGE_THRESHOLD`% (default: 80).
+2. **If coverage tool unavailable**: Perform static analysis — enumerate branches (if/elif/else, try/except, ternary, loop conditions) in changed functions and identify unobserved paths.
+3. **Interpretation**: Coverage is a diagnostic signal for selecting further observations, not a correctness proof or a mandatory pass condition. Preserve the configured threshold as a reported comparison when applicable.
 
 ### 6.2 Coverage Report
 
@@ -337,8 +340,8 @@ Print a table:
 If any symbol is below `TEST_COVERAGE_THRESHOLD`%:
 
 1. Identify uncovered branches (from `--cov-report=term-missing` or static analysis).
-2. **Create additional tests** targeting those branches (same rules as Phase 4).
-3. Re-run and re-assess. This counts toward the fix loop iteration limit.
+2. Report the coverage gap and, only when an additional observation can distinguish a relevant risk, offer an optional temporary probe.
+3. Re-run and re-assess the affected finding; do not treat the threshold as an automatic defect or create persistent tests by default.
 
 ---
 
@@ -392,7 +395,7 @@ Launch all audit agents **in parallel**.
 
 ### 7.4 Report and Fix
 
-Print findings table. Critical findings from either layer MUST be fixed (following the same AskUser fix loop as Phase 5). Warnings are reported but not blocking.
+Print findings table. Critical findings from either layer MUST be reported with evidence and scope. Do not fix production code in this Skill; hand implementation findings to `/remy-patch`. Warnings are reported with their evidence limits.
 
 ---
 
@@ -441,7 +444,7 @@ Post-Verify Complete
 ====================
 Effort:         {effort_level}
 Change Set:     {N} symbols across {M} files
-Prediction:     {scenarios} scenarios identified, {confirmed}/{scenarios} confirmed by tests
+Prediction:     {scenarios} candidates identified, {confirmed}/{scenarios} observed confirmations by tests
 Tests:          {existing} existing, {created} temporary (cleaned)
 Results:        {passed}/{total} passed | Fix iterations: {iterations}
 Branch Coverage: {min}% - {max}% (threshold: {TEST_COVERAGE_THRESHOLD}%)
@@ -454,7 +457,7 @@ Report:         .claude/temp_inspect/report_{timestamp}.md
 
 ## Critical Rules
 
-1. **Never modify production code without user confirmation** via `AskUserQuestion`.
+1. **Never modify production code in this Skill**. Hand implementation findings to `/remy-patch`.
 2. **Never skip failure triage**. Blaming implementation by default is a protocol violation.
 3. **Never leave temporary files behind**. Phase 8 is mandatory even on early abort.
 4. **Never lower the coverage threshold** below `TEST_COVERAGE_THRESHOLD` (default: 80%). The env var is the single source of truth.
@@ -462,3 +465,4 @@ Report:         .claude/temp_inspect/report_{timestamp}.md
 6. **Clean separation**: This skill does not write permanent tests for the project unless the user explicitly requests it. All created tests are temporary by default.
 7. **Agent failure tolerance**: If an Agent call fails (permission denied, timeout, malformed response), log a warning and continue without that angle's results. Do NOT halt the entire workflow.
 8. **Effort=low backward compatibility**: When effort is `low`, the skill behaves identically to the pre-v2 version (no agents, no prediction, regex-only audit).
+9. **State boundary**: Prediction candidates, observed evidence and finding verdicts remain separate; an unresolved finding is reported as `inconclusive`, not silently promoted or discarded.

@@ -42,8 +42,8 @@ rust 扫描器是唯一的生产 provider。daemon 启动时，状态库若无�
 
 根据任务选择步骤。只在本机建图可用 `remy-cc scan`。[索引技能](../skills/remy-index/README_zh.md)还可能向配置的模型服务发送源码。要按计划核对实现，请保留 `/remy-plan` 的任务包与 `/remy-changelog` 的日志供 `/remy-audit` 使用。任务包本身不授予权限。
 
-1. **`/remy-plan`** — 审查架构风险，消除歧义，五表审计含验证计划，输出任务包。（[文档](../skills/remy-plan/README_zh.md)）
-2. **`/remy-patch [任务包]`** — 带依赖追踪的代码修改。可选使用任务包作为变更约束。（[文档](../skills/remy-patch/README_zh.md)）
+1. **`/remy-plan`** — 区分目标、决定、证据和验收条件。五表审计包含验证计划；仅在获准、模式允许且无阻塞时写入任务包。（[文档](../skills/remy-plan/README_zh.md)）
+2. **`/remy-patch [任务包]`** — 在声明范围内执行计划或证据任务包，并检查新鲜度、恢复和验收。独立需求仍受用户批准范围约束。（[文档](../skills/remy-patch/README_zh.md)）
 3. **`/remy-testgen`** — 生成单元测试。默认后补测试模式，也可选 TDD 模式（从计划任务包生成红色测试骨架）。（[文档](../skills/remy-testgen/README_zh.md)）
 4. **`/remy-inspect`** — 多角度缺陷预判、测试执行、分支覆盖率、语义质量审计。支持努力级别。（[文档](../skills/remy-inspect/README_zh.md)）
 5. **`/remy-changelog`** — 生成结构化变更日志，记录变更内容和原因。（[文档](../skills/remy-changelog/README_zh.md)）
@@ -92,14 +92,14 @@ rust 扫描器是唯一的生产 provider。daemon 启动时，状态库若无�
 
 | 命令 | 功能 | 文档（链接） |
 | :--- | :--- | :--- |
-| `/remy-plan` | 在编写代码前深度分析并制定方案——五表审计含假设清单、场景探测和验证计划 | [📖](../skills/remy-plan/README_zh.md) |
-| `/remy-patch` | 带依赖追踪、发现检查点和决策日志的代码修改 | [📖](../skills/remy-patch/README_zh.md) |
-| `/remy-inspect` | 多角度缺陷预判 + 测试执行 + 语义质量审计（支持 low/medium/high 级别） | [📖](../skills/remy-inspect/README_zh.md) |
+| `/remy-plan` | 在编写代码前区分目标、决定、证据和验收——完成五表审计并准备结构化执行任务包 | [📖](../skills/remy-plan/README_zh.md) |
+| `/remy-patch` | 在声明范围内执行计划或证据任务包，并检查新鲜度、恢复和验收 | [📖](../skills/remy-patch/README_zh.md) |
+| `/remy-inspect` | 修改后代码检视：有证据范围的缺陷候选、可选临时探针和测试质量审计 | [📖](../skills/remy-inspect/README_zh.md) |
 | `/remy-testgen` | 生成持久化单元测试——后补测试（默认）或 TDD 模式，支持多角度 Agent 分析 | [📖](../skills/remy-testgen/README_zh.md) |
 | `/remy-secure` | 面向分支变更的安全审查——正则预扫描 + 并行分类 Agent + 误报过滤 | [📖](../skills/remy-secure/README_zh.md) |
-| `/remy-changelog` | 生成结构化变更日志，记录修改内容和影响 | [📖](../skills/remy-changelog/README_zh.md) |
-| `/remy-audit` | 验证计划、变更日志与实际代码之间的一致性 | [📖](../skills/remy-audit/README_zh.md) |
-| `/remy-milestone` | 生成历史报告并更新项目时间线 | [📖](../skills/remy-milestone/README_zh.md) |
+| `/remy-changelog` | 生成临时审计输入，区分已确认决定、提案和已执行检查 | [📖](../skills/remy-changelog/README_zh.md) |
+| `/remy-audit` | 进行有证据范围的意图、日志和代码校验；状态只描述检查范围 | [📖](../skills/remy-audit/README_zh.md) |
+| `/remy-milestone` | 为长期任务或跨会话工作记录历史决定和进展 | [📖](../skills/remy-milestone/README_zh.md) |
 | `/remy-index` | 解析源代码，生成语义摘要和调用图数据 | [📖](../skills/remy-index/README_zh.md) |
 | `/remy-lookup` | 查看已保存的索引概览，不重新扫描 | [📖](../skills/remy-lookup/README_zh.md) |
 | `/remy-tree` | 重新生成项目目录快照 | [📖](../skills/remy-tree/README_zh.md) |

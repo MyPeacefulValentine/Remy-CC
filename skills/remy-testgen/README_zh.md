@@ -1,6 +1,6 @@
-# remy-testgen — 自动化测试生成技能
+# remy-testgen — 持久化测试生成技能
 
-为现有代码或桩代码生成持久化单元测试。支持后补测试（默认）和 TDD 模式（`--tdd`）。medium/high 级别使用多角度 Agent 并行分析。
+为现有代码或桩代码生成持久化测试。支持后补测试中的现状刻画/要求符合性，以及 TDD 模式（`--tdd`）。它记录测试 oracle 和失败解释，并将实现修改交给 `/remy-patch`；它不是修改后代码检视流程。
 
 ## 使用方法
 
@@ -53,3 +53,5 @@
 - **报告**：`.claude/temp_testgen/testgen_{timestamp}.md`；在实际保存的报告中补充测试用途、要求来源、失败分类和未验证前提的正文说明，不改变报告 JSON。
 - **覆盖率报告**（如拒绝补充）：`.claude/temp_testgen/coverage_{timestamp}.md`
 - **TDD 证据包**（仅 TDD 模式）：`.claude/temp_task/testgen_{timestamp}.json` — 传递给 `/remy-patch`。
+
+`testgen_state_contract.md` 定义测试目的、oracle 来源和失败分类；它不改变现有报告或任务包字段。

@@ -1,6 +1,6 @@
 # remy-milestone (History Reporting)
 
-remy-milestone creates standardized phase reports during the development cycle and maintains a project timeline index. It enforces a "audit first, then document" workflow to ensure technical decisions and experiment results are fully recorded.
+remy-milestone creates phase reports for long-lived or cross-session work and maintains a project timeline index. It uses an "audit first, then document" workflow to preserve technical decisions and experiment results as historical evidence, not current authorization or proof of ongoing validity.
 
 ## Core Functions
 
@@ -14,7 +14,7 @@ remy-milestone creates standardized phase reports during the development cycle a
 
 Before generating any files, the AI must perform a deep audit:
 
-1. Review `git log` to identify all commits since the last milestone.
+1. Review `git status` and `git log` to identify commits since the last milestone and the current working-tree state. Include both staged and unstaged changes in the audit.
 2. For every modified file, trace its upstream callers and downstream dependencies.
 3. Use `Read` to verify the source definitions of changed functions.
 4. Do not proceed until "Ripple Effects" and "Systemic Impact" can be explained for every change.
@@ -36,7 +36,7 @@ The AI populates the report following the schema in `report_schema.json`. Requir
 | 2. Technical Decisions | Key architectural choices with rationale |
 | 3. Implementation Details | Per-file modification details, data flow role, and ripple effects |
 | 4. Systemic Impact Analysis | Impact on data flow, framework, API, performance, concurrency |
-| 5. Experiments & Debugging | Test results, logs, or root cause analysis |
+| 5. Experiments & Debugging | Test results, logs, diagnostic process and evidence |
 | 6. Invariants & PBT Spec | Property-Based Testing invariants |
 | 7. Technical Debt & Future Plan | Remaining tasks and known risks |
 
@@ -88,14 +88,15 @@ These filters select records before the size limit. Invalid `VALUE` falls back t
 
 ## Notes
 
-- **No placeholders**: `sync_timeline.py` detects and rejects reports containing `[AI TODO: ...]` placeholders.
-- **Idempotent**: Running the generation script multiple times does not overwrite existing files (minute-level timestamp deduplication).
+- **No placeholders**: Complete the report before treating the timeline entry as a usable handoff.
+- **Write state**: The current generator uses timestamped paths and direct writes; do not treat a generated report or timeline row as a durable recovery copy without checking the saved files.
 
 ## Related Files
 
 | File | Purpose |
 | :--- | :--- |
 | `SKILL.md` | Full protocol definition (loaded by Claude Code) |
+| `milestone_history_contract.md` | Compact historical lifecycle and validity boundaries |
 | `report_schema.json` | Report section schema |
 | `report_template_en.md` | English report template |
 | `report_template_zh.md` | Chinese report template |

@@ -1,18 +1,18 @@
 # remy-patch (Engineered Code Modification)
 
-remy-patch applies code changes with dependency tracing, framework integrity checks and task-scoped strategy. It independently checks relevant definitions rather than treating conversation memory as source evidence. Adaptation follows the selected contract; configuration needs actual variability; an already approved overall change needs no repeated proof that incremental work is impossible.
+remy-patch is the execution stage of the `remy-plan → remy-patch` path. Packet mode carries declared scope, evidence and acceptance checks into editing; standalone mode remains available for explicit user requests but does not receive packet-specific checks. A packet is an execution constraint and evidence carrier, not permission or proof of correctness. The skill independently checks relevant definitions rather than treating conversation memory as source evidence.
 
 ## When to Use
 
-- After `/remy-plan` approval, to execute planned changes with boundary constraints
-- When modifying, refactoring, or optimizing existing code
-- When a task packet from `/remy-plan` is available (optional but recommended for complex changes)
+- After `/remy-plan` approval, to execute a planned change within its declared boundary (primary path)
+- When modifying, refactoring, or optimizing existing code under an explicit user-approved request (standalone path)
+- When a task packet from `/remy-plan`, `/remy-debug`, `/remy-ci` or `/remy-testgen --tdd` carries scope and evidence
 
 ## Workflow
 
 ### Phase 0: Packet Loading (Conditional)
 
-If a `task_packet_file` argument is provided, the skill reads `.claude/temp_task/{task_packet_file}` and uses `proposed_changes[]` as the authoritative change scope. Changes outside this scope are prohibited. Without a packet, the skill enters free-form discovery mode.
+If a `task_packet_file` argument is provided, the skill reads `.claude/temp_task/{task_packet_file}` and uses `proposed_changes[]` as the declared packet scope, subject to actual user approval. Changes outside this scope are prohibited. Without a packet, discovery remains bounded by the user-approved request and native permissions; the absence of a packet does not widen scope. Stop before editing when discovery reveals a new contract, ownership, migration, external effect or acceptance decision.
 
 ### Phase 1: Dependency Discovery
 
@@ -45,17 +45,18 @@ Runs relevant tests and the applicable acceptance checks carried in the original
 
 ## Pipeline Integration
 
-This skill is the second stage of the Plan → Modify → Audit pipeline:
+This skill is the constrained execution stage of the Plan → Modify → Audit pipeline:
 
 ```
 /remy-plan → task packet → /remy-patch → /remy-audit
 ```
 
-A task packet adds workflow-specific scope checks. Without one, the skill still follows user authorization and native permissions; packet presence does not authorize execution.
+A task packet adds scope, evidence-freshness and acceptance checks. It does not authorize execution, prove implementation correctness, or replace source and runtime verification. Without one, the skill still follows user authorization and native permissions, but packet-specific checks are unavailable.
 
 ## Related Files
 
 | File | Purpose |
 | :--- | :--- |
 | `SKILL.md` | Protocol definition (loaded by Claude Code) |
+| `../remy-plan/plan_patch_state_contract.md` | Compact Plan → Patch state and stop contract |
 | `../remy-index/impact.py` | Dependency tracing script (invoked in Phase 1) |

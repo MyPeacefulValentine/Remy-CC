@@ -1,17 +1,18 @@
 # remy-changelog（变更日志）
 
-remy-changelog 生成结构化变更日志，记录修改内容、Q&A 决策和系统影响。变更日志作为 `/remy-audit` 的审计来源，同时为 `/rewind` 提供上下文保存。
+remy-changelog 生成临时的结构化审计输入，记录修改内容、已确认决定、提案、系统影响和已执行检查。变更日志作为 `/remy-audit` 的审计来源；它不授予权限，也不证明修改正确。
 
 ## 何时使用
 
-- 每次代码修改后，记录变更内容和原因
+- 需要独立审计或跨上下文交接时，生成临时变更记录
 - 运行 `/remy-audit` 之前（审计需要变更日志作为输入）
+- 不把它作为每次小修改的必经步骤
 
 ## 工作流
 
 ### Phase 1: 输入分析
 
-读取 `git diff --staged` 获取当前变更集（摘要和详情）。
+检查 `git diff --cached` 和 `git diff` 获取报告范围内的变更集。分别记录已暂存和未暂存状态；暂存不代表完成。
 
 ### Phase 2: 构建上下文
 
@@ -43,6 +44,7 @@ remy-changelog 生成结构化变更日志，记录修改内容、Q&A 决策和�
 | 文件 | 用途 |
 | :--- | :--- |
 | `SKILL.md` | 完整协议定义（由 Claude Code 加载） |
+| `changelog_record_contract.md` | 紧凑的记录生命周期与角色不变量 |
 | `output_schema.json` | 上下文字典结构定义 |
 | `render.py` | 模板渲染工具（Jinja2 + 回退） |
 | `templates/changelog.md.j2` | 变更日志的 Jinja2 模板 |

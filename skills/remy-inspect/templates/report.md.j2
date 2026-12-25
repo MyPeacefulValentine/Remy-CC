@@ -14,7 +14,7 @@
 {% if prediction_scenarios %}
 ## Defect Prediction
 
-**Accuracy**: {{ prediction_accuracy.confirmed_by_test | default(0) }}/{{ prediction_accuracy.total | default(prediction_scenarios | length) }} scenarios confirmed by test failures
+**Observed candidate confirmations**: {{ prediction_accuracy.confirmed_by_test | default(0) }}/{{ prediction_accuracy.total | default(prediction_scenarios | length) }} candidates confirmed by test failures; this is not a calibrated accuracy score
 
 | Symbol | Category | Scenario | Priority | Test Result |
 | :--- | :--- | :--- | :--- | :--- |

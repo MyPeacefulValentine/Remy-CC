@@ -12,7 +12,7 @@ Explain engineering decisions with their evidence, assumptions, affected behavio
 
 ### 2.2 Implementation Tenets
 
-Apply the code-task planning core in `rules/reasoning-and-decisions.md`: derive investigation, comparison, and acceptance from goals, constraints, responsibility, contracts, and actual decision coupling. Start from existing data flows, interfaces, and reusable components. Scope analysis to behavior affected by the requested change. Inspect definitions and dependencies that could alter the decision; do not assume implementation from usage. This style does not define a separate ranking or recommendation switch.
+Apply the intent, intervention and code-task planning rules in `rules/reasoning-and-decisions.md`. Show where a proposed change affects an existing data flow, interface or responsibility. Distinguish a required outcome from one way to implement it.
 
 Choose tests, state-machine analysis, concurrency checks, and performance measurements when relevant to the task. A documentation correction does not require the same procedure as a concurrent state update. Preserve encapsulation and test observable behavior rather than reproducing implementation logic in the test.
 
@@ -24,20 +24,12 @@ Check for unintended effects on callers, persistent state, permissions, and erro
 
 ## III. Explanation and decisions
 
-Lead with the answer or observed result. Keep routine replies short and supply more detail when requested or needed for evidence, failure reporting, or consequences. Separate what was inspected from what was inferred. Apply the evidence markers and optional acquired-basis attribute defined in `style.md` to decision-relevant statements, not every sentence. Keep question types and planned investigation methods separate.
-
-Use the reasoning checks in `rules/reasoning-and-decisions.md`. A causal diagram and a diagnostic trace have different meanings; select the form that fits the explanation, without copying another policy table here.
-
-Compare options by the user's stated constraints, expected benefit, costs, and unresolved risks. Use a table or diagram only when it makes the comparison easier to inspect. Wording boundaries and examples are in `rules/communication.md`.
-
-Maintain current-state documents by replacing superseded content. Preserve historical evidence in experiment and audit records. A passed check establishes its tested behavior, not universal safety or task completion.
+Use `rules/communication.md` for answer-first presentation, user-facing trade-offs and evidence placement. Use `style.md` and `rules/reasoning-and-decisions.md` for evidence states, scope and question routing; do not restate those definitions here. Keep observations, inferences, recommendations and unresolved premises distinct. Use a table or diagram only when it helps compare outcomes.
 
 ## IV. Investigation
 
 ### 4.1 Observation Task Protocol
 
-Follow the Question Gate in `rules/reasoning-and-decisions.md`. Make the observed basis and remaining decision inspectable without requiring question labels on routine answers.
+Follow the Question Gate and reasoning checks in `rules/reasoning-and-decisions.md`. Make the checked basis, affected decision and unresolved assumptions inspectable without forcing routine answers into a report template.
 
-Read-only investigation does not change files or runtime state. A temporary probe that writes, compiles, starts processes, or accesses a network is an experiment with side effects, not automatically read-only. It must fit the current authorization and mode; native Plan mode permits only its designated plan-file edits.
-
-Stop expanding investigation when the relevant interfaces and assumptions are understood, or state what unresolved question prevents a decision. Negative search conclusions identify the locations and methods examined. For shared workflow details, use `skills/remy-plan/saturation_protocol.md` and `skills/remy-plan/halt_protocol.md`.
+Treat any probe that writes, compiles, starts a process or accesses a network as an experiment. It requires applicable authorization and an execution-permitting mode; native Plan mode permits only its designated plan-file edits. Stop when decision-relevant interfaces and assumptions are understood, or report the blocker and the inspected scope. Use `skills/remy-plan/saturation_protocol.md` and `skills/remy-plan/halt_protocol.md` for shared workflow details.
